@@ -1,0 +1,6 @@
+{
+  "name": "FV GRUPO - Control y Cuadre de Caja",
+  "description": "Sistema Multiempresa, Multi-sucursal y Multi-divisa para gestión de cierres de caja, captura ciega de cajeros, cuadre administrativo y reportes consolidados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
