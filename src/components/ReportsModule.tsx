@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { Network, Store, ClosureRecord } from '../types';
 import { formatBs, formatUSD, formatDate, getTodayDateString } from '../utils/financial';
+import { CashResultMiniReport } from './CashResultMiniReport';
 import {
   BarChart,
   Bar,
@@ -32,6 +33,7 @@ import {
   DollarSign,
   Layers,
   Filter,
+  Scale,
 } from 'lucide-react';
 
 interface ReportsModuleProps {
@@ -47,8 +49,10 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
   closures,
   onPrintReport,
 }) => {
-  // Active View Tab: 'consolidado' | 'redes' | 'tiendas'
-  const [activeReportTab, setActiveReportTab] = useState<'consolidado' | 'redes' | 'tiendas'>('consolidado');
+  // Active View Tab: 'consolidado' | 'redes' | 'tiendas' | 'mini-cajas'
+  const [activeReportTab, setActiveReportTab] = useState<
+    'consolidado' | 'redes' | 'tiendas' | 'mini-cajas'
+  >('consolidado');
 
   // Date Range Quick Selectors
   const [rangeType, setRangeType] = useState<'hoy' | 'semana' | 'mes' | 'custom'>('mes');
@@ -339,7 +343,28 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
           <StoreIcon className="w-4 h-4" />
           <span>3. Balance por Tienda / Empresa</span>
         </button>
+
+        <button
+          onClick={() => setActiveReportTab('mini-cajas')}
+          className={`flex items-center gap-2 px-5 py-3 rounded-2xl transition-all ${
+            activeReportTab === 'mini-cajas'
+              ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg shadow-purple-600/30'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          }`}
+        >
+          <Scale className="w-4 h-4 text-emerald-400" />
+          <span>4. Mini Reporte Resultado Cajas</span>
+        </button>
       </div>
+
+      {/* --- VISTA 4: MINI REPORTE RESULTADO DE CAJAS --- */}
+      {activeReportTab === 'mini-cajas' && (
+        <CashResultMiniReport
+          closures={closures}
+          stores={stores}
+          networks={networks}
+        />
+      )}
 
       {/* --- VISTA 1: BALANCE GENERAL CONSOLIDADO --- */}
       {activeReportTab === 'consolidado' && (

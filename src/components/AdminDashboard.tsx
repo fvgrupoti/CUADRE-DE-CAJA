@@ -9,6 +9,7 @@ import { formatBs, formatUSD, formatDate, getTodayDateString } from '../utils/fi
 import { ClosureMatrixView } from './ClosureMatrixView';
 import { ClosureCompactCard } from './ClosureCompactCard';
 import { ClosureArchiveNavigator } from './ClosureArchiveNavigator';
+import { CashResultMiniReport } from './CashResultMiniReport';
 import { AdminManagerModal } from './AdminManagerModal';
 import {
   Search,
@@ -31,6 +32,8 @@ import {
   ShieldCheck,
   UserCheck,
   Crown,
+  FileText,
+  Scale,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -82,8 +85,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth());
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
-  // View mode: compact cards vs full table
-  const [displayView, setDisplayView] = useState<'cards' | 'table'>('cards');
+  // View mode: compact cards vs full table vs mini report
+  const [displayView, setDisplayView] = useState<'cards' | 'table' | 'mini-report'>('cards');
 
   // Currently opened closure for detailed matrix view
   const [activeClosure, setActiveClosure] = useState<ClosureRecord | null>(null);
@@ -375,11 +378,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Table className="w-3.5 h-3.5" />
                 <span>Tabla Detallada</span>
               </button>
+              <button
+                onClick={() => setDisplayView('mini-report')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all ${
+                  displayView === 'mini-report'
+                    ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Mini Reporte Resultados</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {filteredClosures.length === 0 ? (
+        {displayView === 'mini-report' ? (
+          <div className="p-4">
+            <CashResultMiniReport
+              closures={closures}
+              stores={stores}
+              networks={networks}
+              onOpenClosure={(c) => setActiveClosure(c)}
+            />
+          </div>
+        ) : filteredClosures.length === 0 ? (
           <div className="p-12 text-center text-slate-400 space-y-3">
             <FileSpreadsheet className="w-12 h-12 text-slate-600 mx-auto" />
             <p className="text-sm font-medium">
