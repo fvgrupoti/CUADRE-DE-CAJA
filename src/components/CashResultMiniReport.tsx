@@ -156,26 +156,35 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
     if (filteredClosures.length === 0) return;
 
     const headers = ['Fecha', 'Turno', 'Cajero', 'Empresa/Tienda', 'Caja', 'Tasa (Bs)', 'Resultado ($)', 'Resultado (Bs)', 'Estado Cuadre'];
-    const rows = filteredClosures.map((c) => [
-      c.date,
-      c.shift.toUpperCase(),
-      `"${c.cashierName}"`,
-      `"${c.storeName}"`,
-      `"${c.registerNumber}"`,
-      c.exchangeRate,
-      c.matrix.diferenciaTotalFinalUSD.toFixed(2),
-      (c.matrix.diferenciaTotalFinalUSD * c.exchangeRate).toFixed(2),
-      c.matrix.cuadreEstado.toUpperCase(),
-    ]);
+    const rows = filteredClosures.map((c) => {
+      const rate = c.exchangeRate || 1;
+      const diffUSD = c.matrix?.diferenciaTotalFinalUSD || 0;
+      const diffBs = diffUSD * rate;
+      const state = c.matrix?.cuadreEstado || 'perfecto';
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+      return [
+        c.date,
+        (c.shift || '').toUpperCase(),
+        `"${(c.cashierName || '').replace(/"/g, '""')}"`,
+        `"${(c.storeName || '').replace(/"/g, '""')}"`,
+        `"${(c.registerNumber || '').replace(/"/g, '""')}"`,
+        rate,
+        diffUSD.toFixed(2),
+        diffBs.toFixed(2),
+        state.toUpperCase(),
+      ];
+    });
+
+    const csvContent = [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `mini_reporte_resultado_cajas_${getTodayDateString()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Print Handler
@@ -556,7 +565,7 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
 
                     {/* TASA BS */}
                     <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
-                      {closure.exchangeRate.toFixed(2)}
+                      {(closure.exchangeRate || 0).toFixed(2)}
                     </td>
 
                     {/* MONTO DEL RESULTADO (FALTANTE O SOBRANTE) */}
