@@ -13,6 +13,7 @@ export interface Network {
   id: string;
   name: string;
   description?: string;
+  color?: string;
   order: number;
   createdAt: string;
 }
@@ -51,23 +52,31 @@ export interface PaymentBreakdown {
 
 export interface CalculatedMatrix {
   totalBs: number;                     // 2+3+4
-  diferenciaBs: number;                // Total Bs - Venta POS
-  conversionUSD: number;               // Diferencia Bs / Tasa
+  diferenciaBs: number;                // Restante Venta Bs = Venta POS - Total Bs
+  conversionUSD: number;               // Restante Venta Bs / Tasa
   totalUSD: number;                    // Suma de divisas 5 a 11
-  diferenciaConsolidadaUSD: number;   // Conversion USD + Total USD
-  diferenciaTotalFinalUSD: number;    // Dif Consolidada + 12 + 13 + 14 + 15
+  diferenciaConsolidadaUSD: number;    // Total USD - Conversion USD
+  diferenciaTotalFinalUSD: number;     // Dif Consolidada + 12 - 13 - 14 - 15
   cuadreEstado: 'perfecto' | 'sobrante' | 'faltante';
 }
 
 export interface AdminUser {
   id: string;
   fullName: string;
-  pin: string;
+  pin?: string;
   role: 'master' | 'admin' | 'cajero';
   roleDescription?: string;
   storeId?: string;
   active: boolean;
   createdAt: string;
+}
+
+export interface AuthUser {
+  id: string;
+  fullName: string;
+  role: UserRole;
+  roleDescription?: string;
+  storeId?: string;
 }
 
 export interface ClosureAuditEntry {
@@ -120,6 +129,6 @@ export interface ReportFilter {
 }
 
 export interface AppSettings {
-  adminPin: string;
+  adminPin?: string;
   defaultExchangeRate: number;
 }

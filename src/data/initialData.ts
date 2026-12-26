@@ -80,6 +80,7 @@ export const INITIAL_NETWORKS: Network[] = [
     id: 'net-grupo',
     name: 'GRUPO EMPRESARIAL',
     description: 'Sedes corporativas y operaciones mayoristas',
+    color: 'purple',
     order: 1,
     createdAt: '2026-01-01',
   },
@@ -87,6 +88,7 @@ export const INITIAL_NETWORKS: Network[] = [
     id: 'net-farmacias',
     name: 'RED DE FARMACIAS',
     description: 'Puntos de venta de medicamentos y atención de salud',
+    color: 'emerald',
     order: 2,
     createdAt: '2026-01-01',
   },
@@ -94,6 +96,7 @@ export const INITIAL_NETWORKS: Network[] = [
     id: 'net-repuestos',
     name: 'RED DE REPUESTOS',
     description: 'Comercialización de repuestos automotrices y ferretería',
+    color: 'pink',
     order: 3,
     createdAt: '2026-01-01',
   },
@@ -160,7 +163,7 @@ const bd2 = {
   ventaPosBs: 40000,
   efectivoBs: 5000,
   puntoBs: 10000,
-  pagoMovilBs: 10000, // Total Bs = 25,000. Dif Bs = -15,000. At 62.5 rate -> -240 $
+  pagoMovilBs: 10000, // Total Bs = 25,000. Restante Venta Bs = 15,000. At 62.5 rate -> 240 $
   casheaUSD: 0,
   zelleUSD: 100,
   paypalUSD: 0,
@@ -179,7 +182,7 @@ const bd3 = {
   ventaPosBs: 100000,
   efectivoBs: 10000,
   puntoBs: 25000,
-  pagoMovilBs: 15000, // Total Bs = 50,000. Dif Bs = -50,000. At 62.5 rate -> -800 $
+  pagoMovilBs: 15000, // Total Bs = 50,000. Restante Venta Bs = 50,000. At 62.5 rate -> 800 $
   casheaUSD: 100,
   zelleUSD: 250,
   paypalUSD: 50,

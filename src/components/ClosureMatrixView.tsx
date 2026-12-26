@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { ClosureRecord, PaymentBreakdown, AdminUser, ClosureAuditEntry } from '../types';
+import React, { useState, useEffect } from 'react';
+import { ClosureRecord, PaymentBreakdown, AuthUser, UserRole } from '../types';
 import {
   calculateClosureMatrix,
   formatBs,
@@ -34,59 +34,42 @@ import {
 
 interface ClosureMatrixViewProps {
   closure: ClosureRecord;
-  userRole?: 'cajero' | 'admin' | 'master';
-  adminPin?: string;
-  administrators?: AdminUser[];
-  onUpdateClosure: (updated: ClosureRecord) => Promise<void>;
-  onConfirmClosure: (closureId: string, adminNotes?: string, confirmedBy?: string) => Promise<void>;
+  userRole?: UserRole;
+  onUpdateClosure?: (
+    id: string,
+    payload: {
+      breakdown: PaymentBreakdown;
+      exchangeRate: number;
+      adminNotes?: string;
+      reason: string;
+      actingAdminId?: string;
+    }
+  ) => Promise<ClosureRecord>;
+  onConfirmClosure?: (
+    id: string,
+    payload: {
+      adminNotes?: string;
+      actingAdminId?: string;
+      breakdown?: PaymentBreakdown;
+      exchangeRate?: number;
+      reason?: string;
+    }
+  ) => Promise<ClosureRecord>;
   onClose?: () => void;
   onPrint?: (closure: ClosureRecord) => void;
 }
 
-const formatBreakdownDiff = (oldB: PaymentBreakdown, newB: PaymentBreakdown, oldRate: number, newRate: number) => {
-  const diffs: string[] = [];
-  if (oldRate !== newRate) {
-    diffs.push(`Tasa Cambiaria: Bs.${oldRate.toFixed(2)} ➔ Bs.${newRate.toFixed(2)}`);
-  }
-  const fieldLabels: Record<keyof PaymentBreakdown, string> = {
-    ventaPosBs: 'Venta POS Bs',
-    efectivoBs: 'Efectivo Bs',
-    puntoBs: 'Punto Bs',
-    pagoMovilBs: 'Pago Móvil Bs',
-    casheaUSD: 'Cashea $',
-    zelleUSD: 'Zelle $',
-    paypalUSD: 'PayPal $',
-    binanceUSD: 'Binance $',
-    deliveryUSD: 'Delivery $',
-    crucesOficinaUSD: 'Cruces Oficina $',
-    efectivoUSD: 'Efectivo $',
-    dolaresPagadosUSD: 'Dólares Pagados $',
-    pagoMovilHechosUSD: 'Pago Móvil Hechos $',
-    dolaresEntregarUSD: 'Dólares Entregar $',
-    deudaUSD: 'Deuda $',
-  };
-
-  (Object.keys(fieldLabels) as (keyof PaymentBreakdown)[]).forEach((key) => {
-    if (oldB[key] !== newB[key]) {
-      const isBs = key.endsWith('Bs');
-      const unit = isBs ? 'Bs.' : '$';
-      diffs.push(`${fieldLabels[key]}: ${unit}${oldB[key]} ➔ ${unit}${newB[key]}`);
-    }
-  });
-
-  return diffs.length > 0 ? diffs.join(' | ') : 'Sin cambios en valores numéricos';
-};
-
 export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
   closure,
   userRole = 'admin',
-  adminPin = 'admin123',
-  administrators = [],
   onUpdateClosure,
   onConfirmClosure,
   onClose,
   onPrint,
 }) => {
+  const isPrivileged = userRole === 'admin' || userRole === 'master';
+  const isBlindPending = userRole === 'cajero' && closure.status === 'pendiente';
+
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editedBreakdown, setEditedBreakdown] = useState<PaymentBreakdown>({
     ...closure.breakdown,
@@ -94,11 +77,21 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
   const [editedRate, setEditedRate] = useState<number>(closure.exchangeRate);
   const [adminNotes, setAdminNotes] = useState<string>(closure.adminNotes || '');
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [actionError, setActionError] = useState<string>('');
   const [showAuditLog, setShowAuditLog] = useState<boolean>(false);
 
-  // Security Modal state for Admin PIN requirement
+  // Security Modal state for server-verified Admin PIN requirement
   const [showPinModal, setShowPinModal] = useState<boolean>(false);
   const [pinModalMode, setPinModalMode] = useState<'confirm' | 'edit'>('confirm');
+
+  // Keep local edit buffers synchronized whenever the inspected closure changes
+  useEffect(() => {
+    setEditedBreakdown({ ...closure.breakdown });
+    setEditedRate(closure.exchangeRate);
+    setAdminNotes(closure.adminNotes || '');
+    setIsEditing(false);
+    setActionError('');
+  }, [closure.id, closure.exchangeRate, closure.adminNotes]);
 
   // Recalculate matrix live if editing
   const currentMatrix = isEditing
@@ -114,85 +107,61 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
   };
 
   const handleStartEditing = () => {
+    setActionError('');
     setIsEditing(true);
   };
 
   const handleSaveEdits = () => {
-    // Open authentication modal requiring admin identification and reason
+    setActionError('');
     setPinModalMode('edit');
     setShowPinModal(true);
   };
 
-  const executeSaveWithAuth = async (adminName?: string, reason?: string, adminId?: string) => {
+  const executeSaveWithAuth = async (user: AuthUser, reason?: string) => {
+    if (!onUpdateClosure) return;
     setIsSaving(true);
+    setActionError('');
     try {
-      const newMatrix = calculateClosureMatrix(editedBreakdown, editedRate);
-      const diffDetails = formatBreakdownDiff(
-        closure.breakdown,
-        editedBreakdown,
-        closure.exchangeRate,
-        editedRate
-      );
-
-      const newAuditEntry: ClosureAuditEntry = {
-        id: 'aud-' + Date.now(),
-        adminId: adminId,
-        adminName: adminName || 'Administrador Autorizado',
-        timestamp: new Date().toISOString(),
-        reason: reason || 'Modificación manual de cifras en cierre de caja',
-        details: diffDetails,
-      };
-
-      const existingLogs = closure.auditLog || [];
-      const updatedClosure: ClosureRecord = {
-        ...closure,
-        exchangeRate: editedRate,
+      await onUpdateClosure(closure.id, {
         breakdown: editedBreakdown,
-        matrix: newMatrix,
+        exchangeRate: editedRate,
         adminNotes: adminNotes.trim(),
-        auditLog: [newAuditEntry, ...existingLogs],
-      };
-
-      await onUpdateClosure(updatedClosure);
+        reason: reason || 'Modificación manual de cifras en cierre de caja',
+        actingAdminId: user.id,
+      });
       setIsEditing(false);
     } catch (e) {
-      console.error('Failed to update closure:', e);
+      setActionError(e instanceof Error ? e.message : 'Error al actualizar el cierre.');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleConfirm = () => {
+    setActionError('');
     setPinModalMode('confirm');
     setShowPinModal(true);
   };
 
-  const executeConfirmWithAuth = async (adminName?: string, reason?: string, adminId?: string) => {
+  const executeConfirmWithAuth = async (user: AuthUser, reason?: string) => {
+    if (!onConfirmClosure) return;
     setIsSaving(true);
+    setActionError('');
     try {
-      const nowIso = new Date().toISOString();
-      const validAdminName = adminName || 'Administrador Autorizado';
-
-      if (isEditing) {
-        const newMatrix = calculateClosureMatrix(editedBreakdown, editedRate);
-        const updatedClosure: ClosureRecord = {
-          ...closure,
-          exchangeRate: editedRate,
-          breakdown: editedBreakdown,
-          matrix: newMatrix,
-          adminNotes: adminNotes.trim(),
-          status: 'confirmado',
-          confirmedBy: validAdminName,
-          confirmedByAdminId: adminId,
-          confirmedAt: nowIso,
-        };
-        await onUpdateClosure(updatedClosure);
-      }
-      
-      await onConfirmClosure(closure.id, adminNotes, validAdminName);
+      await onConfirmClosure(closure.id, {
+        adminNotes: adminNotes.trim(),
+        actingAdminId: user.id,
+        ...(isEditing
+          ? {
+              breakdown: editedBreakdown,
+              exchangeRate: editedRate,
+              reason: reason || 'Ajuste durante confirmación de cierre',
+            }
+          : {}),
+      });
       if (onClose) onClose();
     } catch (e) {
-      console.error('Failed to confirm closure:', e);
+      setActionError(e instanceof Error ? e.message : 'Error al confirmar el cierre.');
     } finally {
       setIsSaving(false);
     }
@@ -247,7 +216,7 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
             </button>
           )}
 
-          {userRole === 'admin' && (
+          {isPrivileged && (
             <>
               {isEditing ? (
                 <button
@@ -433,45 +402,50 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
                 <td className="py-1 px-3 text-right text-slate-400 font-mono">-</td>
               </tr>
 
-              {/* --> TOTAL BS (PASTEL VIOLET/PINK HIGHLIGHT) */}
-              <tr className="bg-[#f3e8ff] border-y-2 border-purple-300 font-bold text-purple-950">
-                <td className="py-1.5 px-3 text-center border-r border-purple-200">➔</td>
-                <td className="py-1.5 px-3 border-r border-purple-200">
-                  {userRole === 'cajero' ? 'TOTAL BS' : 'TOTAL BS (EFECTIVO + PUNTO + PAGO MOVIL)'}
-                </td>
-                <td className="py-1.5 px-3 text-right border-r border-purple-200 text-xs sm:text-sm font-black text-purple-900">
-                  {formatBs(currentMatrix.totalBs)}
-                </td>
-                <td className="py-1.5 px-3 text-right text-slate-400 font-mono">-</td>
-              </tr>
+              {/* Calculated Bs summary rows hidden in blind pending mode */}
+              {!isBlindPending && (
+                <>
+                  {/* --> TOTAL BS (PASTEL VIOLET/PINK HIGHLIGHT) */}
+                  <tr className="bg-[#f3e8ff] border-y-2 border-purple-300 font-bold text-purple-950">
+                    <td className="py-1.5 px-3 text-center border-r border-purple-200">➔</td>
+                    <td className="py-1.5 px-3 border-r border-purple-200">
+                      {userRole === 'cajero' ? 'TOTAL BS' : 'TOTAL BS (EFECTIVO + PUNTO + PAGO MOVIL)'}
+                    </td>
+                    <td className="py-1.5 px-3 text-right border-r border-purple-200 text-xs sm:text-sm font-black text-purple-900">
+                      {formatBs(currentMatrix.totalBs)}
+                    </td>
+                    <td className="py-1.5 px-3 text-right text-slate-400 font-mono">-</td>
+                  </tr>
 
-              {/* --> DIFERENCIA BS */}
-              <tr className="bg-slate-50 border-b border-slate-300">
-                <td className="py-1.5 px-3 text-center border-r border-slate-200 font-bold text-slate-500">➔</td>
-                <td className="py-1.5 px-3 border-r border-slate-200 font-bold text-slate-700">
-                  {userRole === 'cajero' ? 'RESTANTE VENTA BS' : 'RESTANTE VENTA BS (VENTA POS - EFECTIVO - PUNTO DE VENTA - PAGO MÓVIL)'}
-                </td>
-                <td className={`py-1.5 px-3 text-right border-r border-slate-200 font-bold ${
-                  currentMatrix.diferenciaBs < 0 ? 'text-rose-600' : 'text-slate-800'
-                }`}>
-                  {formatBs(currentMatrix.diferenciaBs)}
-                </td>
-                <td className="py-1.5 px-3 text-right text-slate-400 font-mono">-</td>
-              </tr>
+                  {/* --> DIFERENCIA BS */}
+                  <tr className="bg-slate-50 border-b border-slate-300">
+                    <td className="py-1.5 px-3 text-center border-r border-slate-200 font-bold text-slate-500">➔</td>
+                    <td className="py-1.5 px-3 border-r border-slate-200 font-bold text-slate-700">
+                      {userRole === 'cajero' ? 'RESTANTE VENTA BS' : 'RESTANTE VENTA BS (VENTA POS - EFECTIVO - PUNTO DE VENTA - PAGO MÓVIL)'}
+                    </td>
+                    <td className={`py-1.5 px-3 text-right border-r border-slate-200 font-bold ${
+                      currentMatrix.diferenciaBs < 0 ? 'text-rose-600' : 'text-slate-800'
+                    }`}>
+                      {formatBs(currentMatrix.diferenciaBs)}
+                    </td>
+                    <td className="py-1.5 px-3 text-right text-slate-400 font-mono">-</td>
+                  </tr>
 
-              {/* --> CONVERSIÓN A $ */}
-              <tr className="bg-slate-100 border-b border-slate-300">
-                <td className="py-1.5 px-3 text-center border-r border-slate-200 font-bold text-purple-600">➔</td>
-                <td className="py-1.5 px-3 border-r border-slate-200 font-bold text-slate-800">
-                  {userRole === 'cajero' ? 'CONVERSIÓN A $ ($)' : 'CONVERSIÓN A $ ($) (RESTANTE BS / TASA CAMBIARIA DEL DÍA)'}
-                </td>
-                <td className="py-1.5 px-3 text-right border-r border-slate-200 text-slate-400 font-mono">-</td>
-                <td className={`py-1.5 px-3 text-right font-black ${
-                  currentMatrix.conversionUSD < 0 ? 'text-rose-600' : 'text-emerald-700'
-                }`}>
-                  {formatUSD(currentMatrix.conversionUSD)}
-                </td>
-              </tr>
+                  {/* --> CONVERSIÓN A $ */}
+                  <tr className="bg-slate-100 border-b border-slate-300">
+                    <td className="py-1.5 px-3 text-center border-r border-slate-200 font-bold text-purple-600">➔</td>
+                    <td className="py-1.5 px-3 border-r border-slate-200 font-bold text-slate-800">
+                      {userRole === 'cajero' ? 'CONVERSIÓN A $ ($)' : 'CONVERSIÓN A $ ($) (RESTANTE BS / TASA CAMBIARIA DEL DÍA)'}
+                    </td>
+                    <td className="py-1.5 px-3 text-right border-r border-slate-200 text-slate-400 font-mono">-</td>
+                    <td className={`py-1.5 px-3 text-right font-black ${
+                      currentMatrix.conversionUSD < 0 ? 'text-rose-600' : 'text-emerald-700'
+                    }`}>
+                      {formatUSD(currentMatrix.conversionUSD)}
+                    </td>
+                  </tr>
+                </>
+              )}
 
 
               {/* --- SECTION 2: DIVISAS ($) --- */}
@@ -635,31 +609,36 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
                 </td>
               </tr>
 
-              {/* --> TOTAL $ (PASTEL VIOLET/PINK HIGHLIGHT) */}
-              <tr className="bg-[#f3e8ff] border-y-2 border-purple-300 font-bold text-purple-950">
-                <td className="py-1.5 px-3 text-center border-r border-purple-200">➔</td>
-                <td className="py-1.5 px-3 border-r border-purple-200">
-                  {userRole === 'cajero' ? 'TOTAL $' : 'TOTAL $ (SUMA DE MÉTODOS EN DIVISAS 5 A 11)'}
-                </td>
-                <td className="py-1.5 px-3 text-right border-r border-purple-200 text-slate-400 font-mono">-</td>
-                <td className="py-1.5 px-3 text-right text-xs sm:text-sm font-black text-purple-900">
-                  {formatUSD(currentMatrix.totalUSD)}
-                </td>
-              </tr>
+              {/* Calculated USD summary rows hidden in blind pending mode */}
+              {!isBlindPending && (
+                <>
+                  {/* --> TOTAL $ (PASTEL VIOLET/PINK HIGHLIGHT) */}
+                  <tr className="bg-[#f3e8ff] border-y-2 border-purple-300 font-bold text-purple-950">
+                    <td className="py-1.5 px-3 text-center border-r border-purple-200">➔</td>
+                    <td className="py-1.5 px-3 border-r border-purple-200">
+                      {userRole === 'cajero' ? 'TOTAL $' : 'TOTAL $ (SUMA DE MÉTODOS EN DIVISAS 5 A 11)'}
+                    </td>
+                    <td className="py-1.5 px-3 text-right border-r border-purple-200 text-slate-400 font-mono">-</td>
+                    <td className="py-1.5 px-3 text-right text-xs sm:text-sm font-black text-purple-900">
+                      {formatUSD(currentMatrix.totalUSD)}
+                    </td>
+                  </tr>
 
-              {/* --> DIFERENCIA CONSOLIDADA DIVISAS ($) */}
-              <tr className="bg-slate-100 border-b border-slate-300">
-                <td className="py-1.5 px-3 text-center border-r border-slate-200 font-bold text-indigo-600">➔</td>
-                <td className="py-1.5 px-3 border-r border-slate-200 font-bold text-slate-800">
-                  {userRole === 'cajero' ? 'DIFERENCIA CONSOLIDADA DIVISAS ($)' : 'DIFERENCIA CONSOLIDADA DIVISAS ($) (TOTAL $ - CONVERSIÓN A $)'}
-                </td>
-                <td className="py-1.5 px-3 text-right border-r border-slate-200 text-slate-400 font-mono">-</td>
-                <td className={`py-1.5 px-3 text-right font-black text-xs sm:text-sm ${
-                  currentMatrix.diferenciaConsolidadaUSD < 0 ? 'text-rose-600' : 'text-emerald-700'
-                }`}>
-                  {formatUSD(currentMatrix.diferenciaConsolidadaUSD)}
-                </td>
-              </tr>
+                  {/* --> DIFERENCIA CONSOLIDADA DIVISAS ($) */}
+                  <tr className="bg-slate-100 border-b border-slate-300">
+                    <td className="py-1.5 px-3 text-center border-r border-slate-200 font-bold text-indigo-600">➔</td>
+                    <td className="py-1.5 px-3 border-r border-slate-200 font-bold text-slate-800">
+                      {userRole === 'cajero' ? 'DIFERENCIA CONSOLIDADA DIVISAS ($)' : 'DIFERENCIA CONSOLIDADA DIVISAS ($) (TOTAL $ - CONVERSIÓN A $)'}
+                    </td>
+                    <td className="py-1.5 px-3 text-right border-r border-slate-200 text-slate-400 font-mono">-</td>
+                    <td className={`py-1.5 px-3 text-right font-black text-xs sm:text-sm ${
+                      currentMatrix.diferenciaConsolidadaUSD < 0 ? 'text-rose-600' : 'text-emerald-700'
+                    }`}>
+                      {formatUSD(currentMatrix.diferenciaConsolidadaUSD)}
+                    </td>
+                  </tr>
+                </>
+              )}
 
 
               {/* --- SECTION 3: RENGLONES ADICIONALES Y CUADRE FINAL ($) --- */}
@@ -810,6 +789,12 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
 
       {/* Admin Notes & Sign Off */}
       <div className="p-3.5 sm:p-4 bg-slate-900 border-t border-slate-800 text-slate-200 text-xs space-y-2.5 shrink-0">
+        {actionError && (
+          <div className="bg-rose-950/80 border border-rose-800 text-rose-200 p-2.5 rounded-xl text-xs font-bold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+        )}
         <div>
           <label className="block font-semibold text-slate-300 mb-1 text-[11px]">
             Notas de Auditoría Administrativa / Observaciones de Cuadre:
@@ -916,28 +901,28 @@ export const ClosureMatrixView: React.FC<ClosureMatrixViewProps> = ({
         )}
       </div>
 
-      {/* Admin Security PIN Modal for Closure Confirmation / Edits */}
+      {/* Admin Security PIN Modal for Closure Confirmation / Edits (Server-Verified) */}
       <AdminPinModal
         isOpen={showPinModal}
         onClose={() => setShowPinModal(false)}
-        onSuccess={(adminName, reason, adminId) => {
+        mode="verify"
+        requiredRole="admin"
+        onSuccess={(user, reason) => {
           setShowPinModal(false);
           if (pinModalMode === 'edit') {
-            executeSaveWithAuth(adminName, reason, adminId);
+            executeSaveWithAuth(user, reason);
           } else {
-            executeConfirmWithAuth(adminName, reason, adminId);
+            executeConfirmWithAuth(user, reason);
           }
         }}
-        requiredPin={adminPin}
-        administrators={administrators}
-        requireReason={pinModalMode === 'edit'}
+        requireReason={pinModalMode === 'edit' || isEditing}
         title={
           pinModalMode === 'edit'
             ? 'Autorización de Edición de Caja'
             : 'Confirmación y Consolidación de Caja'
         }
         description={
-          pinModalMode === 'edit'
+          pinModalMode === 'edit' || isEditing
             ? 'Seleccione su usuario, ingrese su clave personal y el motivo de la modificación.'
             : 'Seleccione el usuario administrador que valida y consolida este cierre de caja.'
         }

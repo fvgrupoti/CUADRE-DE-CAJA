@@ -27,9 +27,9 @@ import {
 interface UserManagerPanelProps {
   userRole: UserRole;
   administrators: AdminUser[];
-  onAddAdmin: (newAdmin: Omit<AdminUser, 'id' | 'createdAt'>) => void;
-  onUpdateAdmin: (updatedAdmin: AdminUser) => void;
-  onDeleteAdmin: (id: string) => void;
+  onAddAdmin: (newAdmin: Omit<AdminUser, 'id' | 'createdAt'>) => Promise<void> | void;
+  onUpdateAdmin: (updatedAdmin: AdminUser) => Promise<void> | void;
+  onDeleteAdmin: (id: string) => Promise<void> | void;
 }
 
 export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
@@ -48,7 +48,6 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
   const [pin, setPin] = useState('');
   const [selectedRole, setSelectedRole] = useState<'master' | 'admin' | 'cajero'>('admin');
   const [roleDescription, setRoleDescription] = useState('');
-  const [showPinsMap, setShowPinsMap] = useState<Record<string, boolean>>({});
   const [formError, setFormError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -58,10 +57,6 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
     if (roleFilter === 'all') return true;
     return (user.role || 'admin') === roleFilter;
   });
-
-  const togglePinVisibility = (id: string) => {
-    setShowPinsMap((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
 
   const handleStartAdd = () => {
     setEditingAdmin(null);
@@ -76,12 +71,12 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
 
   const handleStartEdit = (admin: AdminUser) => {
     if (!isMaster) {
-      alert('🔒 Exclusivo de Usuario Master:\nSolo el Rol Master puede modificar datos de usuarios existentes.');
+      setFormError('Solo el Rol Master puede modificar datos de usuarios existentes.');
       return;
     }
     setEditingAdmin(admin);
     setFullName(admin.fullName);
-    setPin(admin.pin);
+    setPin('');
     setSelectedRole(admin.role || 'admin');
     setRoleDescription(admin.roleDescription || '');
     setFormError('');
@@ -89,18 +84,23 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
     setShowAddForm(true);
   };
 
-  const handleSubmitForm = (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
     if (!isMaster) {
-      alert('🔒 Exclusivo de Usuario Master:\nDebes estar logueado como Usuario Master para registrar o modificar usuarios.');
+      setFormError('Debes estar autenticado como Usuario Master para registrar o modificar usuarios.');
       return;
     }
     if (!fullName.trim()) {
       setFormError('El nombre completo del usuario es obligatorio.');
       return;
     }
-    if (!pin.trim()) {
-      setFormError('La clave personalizada de seguridad es obligatoria.');
+    if (!editingAdmin && pin.trim().length < 4) {
+      setFormError('La clave personalizada de seguridad debe tener al menos 4 caracteres.');
+      return;
+    }
+    if (editingAdmin && pin.trim().length > 0 && pin.trim().length < 4) {
+      setFormError('Si cambia la clave, debe tener al menos 4 caracteres.');
       return;
     }
 
@@ -111,36 +111,40 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
         ? 'Cajero Autorizado'
         : 'Administrador Nivel 2';
 
-    if (editingAdmin) {
-      onUpdateAdmin({
-        ...editingAdmin,
-        fullName: fullName.trim(),
-        pin: pin.trim(),
-        role: selectedRole,
-        roleDescription: roleDescription.trim() || defaultDesc,
-      });
-      setSuccessMsg(`Usuario "${fullName.trim()}" actualizado correctamente.`);
-    } else {
-      onAddAdmin({
-        fullName: fullName.trim(),
-        pin: pin.trim(),
-        role: selectedRole,
-        roleDescription: roleDescription.trim() || defaultDesc,
-        active: true,
-      });
-      setSuccessMsg(`Nuevo usuario "${fullName.trim()}" (${selectedRole.toUpperCase()}) creado exitosamente.`);
+    try {
+      if (editingAdmin) {
+        await onUpdateAdmin({
+          ...editingAdmin,
+          fullName: fullName.trim(),
+          ...(pin.trim() ? { pin: pin.trim() } : {}),
+          role: selectedRole,
+          roleDescription: roleDescription.trim() || defaultDesc,
+        });
+        setSuccessMsg(`Usuario "${fullName.trim()}" actualizado correctamente.`);
+      } else {
+        await onAddAdmin({
+          fullName: fullName.trim(),
+          pin: pin.trim(),
+          role: selectedRole,
+          roleDescription: roleDescription.trim() || defaultDesc,
+          active: true,
+        });
+        setSuccessMsg(`Nuevo usuario "${fullName.trim()}" (${selectedRole.toUpperCase()}) creado exitosamente.`);
+      }
+
+      setEditingAdmin(null);
+      setFullName('');
+      setPin('');
+      setSelectedRole('admin');
+      setRoleDescription('');
+      setFormError('');
+
+      setTimeout(() => {
+        setSuccessMsg('');
+      }, 4000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Error al guardar el usuario.');
     }
-
-    setEditingAdmin(null);
-    setFullName('');
-    setPin('');
-    setSelectedRole('admin');
-    setRoleDescription('');
-    setFormError('');
-
-    setTimeout(() => {
-      setSuccessMsg('');
-    }, 4000);
   };
 
   const getRoleBadge = (role: 'master' | 'admin' | 'cajero') => {
@@ -296,14 +300,14 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
             {/* Security PIN Key */}
             <div>
               <label className="block font-bold text-slate-300 mb-1.5">
-                3. Clave Personal e Intransferible *
+                3. {editingAdmin ? 'Nueva Clave (opcional para cambiar)' : 'Clave Personal e Intransferible *'}
               </label>
               <div className="relative">
                 <input
-                  type="text"
+                  type="password"
                   value={pin}
                   onChange={(e) => setPin(e.target.value)}
-                  placeholder="Ej. master123, 1234, admin123"
+                  placeholder={editingAdmin ? 'Dejar vacío para mantener clave actual' : 'Mínimo 4 caracteres...'}
                   disabled={!isMaster}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3.5 pr-9 py-2.5 text-amber-300 font-mono tracking-widest font-bold placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
                 />
@@ -420,7 +424,6 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
             </div>
           ) : (
             filteredUsers.map((user) => {
-              const isPinVisible = !!showPinsMap[user.id];
               const userRole = user.role || 'admin';
               return (
                 <div
@@ -472,17 +475,9 @@ export const UserManagerPanel: React.FC<UserManagerPanelProps> = ({
                   <div className="pt-3 border-t border-slate-900 flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 font-mono">
                       <span className="text-[11px] text-slate-500">Clave:</span>
-                      <span className="text-amber-300 font-extrabold bg-slate-900 px-2.5 py-0.5 rounded border border-slate-800 text-xs">
-                        {isPinVisible ? user.pin : '••••••••'}
+                      <span className="text-emerald-400 font-extrabold bg-slate-900 px-2.5 py-0.5 rounded border border-slate-800 text-[11px]">
+                        •••••••• (Cifrada)
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => togglePinVisibility(user.id)}
-                        className="text-slate-500 hover:text-slate-300 p-1"
-                        title={isPinVisible ? "Ocultar PIN" : "Mostrar PIN"}
-                      >
-                        {isPinVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
                     </div>
 
                     <div className="flex items-center gap-2">

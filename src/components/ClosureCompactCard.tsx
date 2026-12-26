@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { ClosureRecord } from '../types';
+import { ClosureRecord, UserRole } from '../types';
 import { formatDate, formatUSD, formatBs } from '../utils/financial';
 import {
   CheckCircle2,
@@ -16,7 +16,7 @@ import {
 
 interface ClosureCompactCardProps {
   closure: ClosureRecord;
-  userRole: 'cajero' | 'admin';
+  userRole: UserRole;
   onOpenClosure: (closure: ClosureRecord) => void;
   onPrintClosure?: (closure: ClosureRecord) => void;
   onDeleteClosure?: (closureId: string) => void;
@@ -30,6 +30,7 @@ export const ClosureCompactCard: React.FC<ClosureCompactCardProps> = ({
   onDeleteClosure,
 }) => {
   const isConfirmed = closure.status === 'confirmado';
+  const isPrivileged = userRole === 'admin' || userRole === 'master';
 
   // Format creation time
   const formattedTime = closure.createdAt
@@ -91,8 +92,8 @@ export const ClosureCompactCard: React.FC<ClosureCompactCardProps> = ({
         </div>
       </div>
 
-      {/* Admin specific totals preview (if admin) or blind prompt (if cashier) */}
-      {userRole === 'admin' ? (
+      {/* Admin specific totals preview (if privileged) or blind prompt (if cashier) */}
+      {isPrivileged ? (
         <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60">
           <div className="space-x-1">
             <span className="text-[10px] text-slate-400 font-semibold">Venta POS:</span>
@@ -124,7 +125,7 @@ export const ClosureCompactCard: React.FC<ClosureCompactCardProps> = ({
           <span>Abrir Cierre</span>
         </button>
 
-        {userRole === 'admin' && (
+        {isPrivileged && (
           <div className="flex items-center gap-1.5 shrink-0">
             {onPrintClosure && (
               <button

@@ -5,7 +5,14 @@
 
 import React, { useState } from 'react';
 import { Network, Store, ClosureRecord } from '../types';
-import { formatBs, formatUSD, formatDate, getTodayDateString } from '../utils/financial';
+import {
+  formatBs,
+  formatUSD,
+  getTodayDateString,
+  getDaysAgoDateString,
+  getMonthStartDateString,
+  downloadSafeCSV,
+} from '../utils/financial';
 import { CashResultMiniReport } from './CashResultMiniReport';
 import {
   BarChart,
@@ -54,40 +61,37 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     'consolidado' | 'redes' | 'tiendas' | 'mini-cajas'
   >('consolidado');
 
-  // Date Range Quick Selectors
+  // Date Range Quick Selectors (local timezone)
   const [rangeType, setRangeType] = useState<'hoy' | 'semana' | 'mes' | 'custom'>('mes');
-  const [startDate, setStartDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(1); // First day of current month
-    return d.toISOString().split('T')[0];
-  });
+  const [startDate, setStartDate] = useState<string>(() => getMonthStartDateString());
   const [endDate, setEndDate] = useState<string>(getTodayDateString());
+  const [statusFilter, setStatusFilter] = useState<'all' | 'confirmado' | 'pendiente'>('all');
 
-  // Filter closures by date range
+  // Filter closures by date range and status
   const filteredClosures = closures.filter((c) => {
-    if (c.status !== 'confirmado' && c.status !== 'pendiente') return false; // includes confirmed & declared
+    if (statusFilter === 'all') {
+      if (c.status !== 'confirmado' && c.status !== 'pendiente') return false;
+    } else if (c.status !== statusFilter) {
+      return false;
+    }
     if (startDate && c.date < startDate) return false;
     if (endDate && c.date > endDate) return false;
     return true;
   });
 
-  // Handle Quick Date preset changes
+  // Handle Quick Date preset changes (local timezone)
   const handlePresetChange = (preset: 'hoy' | 'semana' | 'mes' | 'custom') => {
     setRangeType(preset);
-    const today = new Date();
     const todayStr = getTodayDateString();
 
     if (preset === 'hoy') {
       setStartDate(todayStr);
       setEndDate(todayStr);
     } else if (preset === 'semana') {
-      const weekAgo = new Date();
-      weekAgo.setDate(today.getDate() - 7);
-      setStartDate(weekAgo.toISOString().split('T')[0]);
+      setStartDate(getDaysAgoDateString(7));
       setEndDate(todayStr);
     } else if (preset === 'mes') {
-      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-      setStartDate(monthStart.toISOString().split('T')[0]);
+      setStartDate(getMonthStartDateString());
       setEndDate(todayStr);
     }
   };
@@ -184,22 +188,33 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
     'Diferencia Cuadre ($)': n.diffUSD,
   }));
 
-  // CSV EXPORT GENERATOR
+  // CSV EXPORT GENERATOR (UTF-8 BOM + escaped + formula-injection safe)
   const exportToCSV = () => {
-    let csvContent = 'data:text/csv;charset=utf-8,';
-    csvContent += 'CODIGO,EMPRESA,RED,FECHA,VENTA_POS_BS,TOTAL_BS,RECAUDADO_USD,DIFERENCIA_FINAL_USD,ESTADO\n';
-
-    filteredClosures.forEach((c) => {
-      csvContent += `"${c.receiptCode}","${c.storeName}","${c.networkName}","${c.date}",${c.breakdown.ventaPosBs},${c.matrix.totalBs},${c.matrix.totalUSD},${c.matrix.diferenciaTotalFinalUSD},"${c.matrix.cuadreEstado}"\n`;
-    });
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Reporte_FV_GRUPO_${startDate}_a_${endDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const headers = [
+      'CODIGO',
+      'EMPRESA',
+      'RED',
+      'FECHA',
+      'ESTADO_REGISTRO',
+      'VENTA_POS_BS',
+      'TOTAL_BS',
+      'RECAUDADO_USD',
+      'DIFERENCIA_FINAL_USD',
+      'ESTADO_CUADRE',
+    ];
+    const rows = filteredClosures.map((c) => [
+      c.receiptCode,
+      c.storeName,
+      c.networkName,
+      c.date,
+      c.status,
+      c.breakdown.ventaPosBs.toFixed(2),
+      c.matrix.totalBs.toFixed(2),
+      c.matrix.totalUSD.toFixed(2),
+      c.matrix.diferenciaTotalFinalUSD.toFixed(2),
+      c.matrix.cuadreEstado,
+    ]);
+    downloadSafeCSV(headers, rows, `Reporte_FV_GRUPO_${startDate}_a_${endDate}.csv`);
   };
 
   return (
@@ -279,8 +294,17 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
             </button>
           </div>
 
-          {/* Custom Date Pickers */}
-          <div className="flex items-center gap-2">
+          {/* Custom Date Pickers & Status Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'confirmado' | 'pendiente')}
+              className="bg-slate-950/90 border border-slate-800 rounded-2xl px-3 py-1.5 text-slate-200 font-semibold focus:outline-none focus:ring-2 focus:ring-purple-500/80"
+            >
+              <option value="all">Confirmados y Pendientes</option>
+              <option value="confirmado">Solo Confirmados</option>
+              <option value="pendiente">Solo Pendientes</option>
+            </select>
             <Calendar className="w-4 h-4 text-slate-500" />
             <input
               type="date"
@@ -470,7 +494,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
               </div>
 
               <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-                <span className="text-slate-500 block font-semibold text-[10px]">DEUDAS / FIAS $:</span>
+                <span className="text-slate-500 block font-semibold text-[10px]">DEUDAS / FIADOS $:</span>
                 <span className="font-bold text-slate-200">{formatUSD(totalDeudaUSD)}</span>
               </div>
             </div>
@@ -519,7 +543,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
                       ))}
                     </Pie>
                     <Tooltip
-                      formatter={(val: number) => formatUSD(val)}
+                      formatter={(val) => formatUSD(Number(val) || 0)}
                       contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#fff' }}
                     />
                     <Legend />
@@ -541,7 +565,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
                     <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
                     <YAxis stroke="#94a3b8" fontSize={11} />
                     <Tooltip
-                      formatter={(val: number) => formatUSD(val)}
+                      formatter={(val) => formatUSD(Number(val) || 0)}
                       contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#fff' }}
                     />
                     <Bar dataKey="Recaudación USD ($)" fill="#8b5cf6" radius={[6, 6, 0, 0]} />

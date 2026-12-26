@@ -24,8 +24,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({ closure, onClose }) =>
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 text-slate-100 relative shadow-2xl space-y-6 my-8">
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto print-only-container">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 text-slate-100 relative shadow-2xl space-y-6 my-8 print-only-container">
         
         {/* Top Actions */}
         <div className="flex items-center justify-between border-b border-slate-800 pb-4 print:hidden">
@@ -129,14 +129,79 @@ export const ExportModal: React.FC<ExportModalProps> = ({ closure, onClose }) =>
                 <td className="py-1 px-2 text-right">-</td>
               </tr>
               <tr className="bg-slate-100 font-bold">
-                <td className="py-1 px-2">CONVERSIÓN $ (Diferencia Bs / Tasa)</td>
+                <td className="py-1 px-2">RESTANTE VENTA BS (Venta POS - Total Bs)</td>
+                <td className="py-1 px-2 text-right">{formatBs(m.diferenciaBs)}</td>
+                <td className="py-1 px-2 text-right">-</td>
+              </tr>
+              <tr className="bg-slate-100 font-bold">
+                <td className="py-1 px-2">CONVERSIÓN $ (Restante Bs / Tasa)</td>
                 <td className="py-1 px-2 text-right">-</td>
                 <td className="py-1 px-2 text-right">{formatUSD(m.conversionUSD)}</td>
               </tr>
               <tr>
-                <td className="py-1 px-2 font-bold">MÉTODOS DIVISAS ($ Efectivo, Zelle, Cashea, etc.)</td>
+                <td className="py-1 px-2">5. Cashea ($)</td>
                 <td className="py-1 px-2 text-right">-</td>
-                <td className="py-1 px-2 text-right font-bold">{formatUSD(m.totalUSD)}</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.casheaUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">6. Zelle ($)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.zelleUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">7. PayPal ($)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.paypalUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">8. Binance USDT ($)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.binanceUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">9. Delivery ($)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.deliveryUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">10. Cruces con Oficina ($)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.crucesOficinaUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">11. $ Efectivo Físico</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.efectivoUSD)}</td>
+              </tr>
+              <tr className="bg-purple-100 font-bold">
+                <td className="py-1 px-2">TOTAL DIVISAS RECAUDADO (5 a 11)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(m.totalUSD)}</td>
+              </tr>
+              <tr className="bg-slate-100 font-bold">
+                <td className="py-1 px-2">DIFERENCIA CONSOLIDADA DIVISAS ($)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(m.diferenciaConsolidadaUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">12. Dólares Pagados (+)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.dolaresPagadosUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">13. Pago Móvil Hechos (-)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.pagoMovilHechosUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">14. Dólares por Entregar (-)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.dolaresEntregarUSD)}</td>
+              </tr>
+              <tr>
+                <td className="py-1 px-2">15. Deuda / Fiados (-)</td>
+                <td className="py-1 px-2 text-right">-</td>
+                <td className="py-1 px-2 text-right">{formatUSD(b.deudaUSD)}</td>
               </tr>
               <tr className="bg-amber-100 font-extrabold border-t-2 border-slate-800">
                 <td className="py-1.5 px-2 uppercase">DIFERENCIA / TOTAL FINAL ($)</td>

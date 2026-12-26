@@ -19,17 +19,19 @@ import {
 interface ExchangeRateManagerProps {
   exchangeRates: ExchangeRate[];
   todayRate: number;
+  defaultAuthor?: string;
   onSaveRate: (date: string, rate: number, setBy?: string) => Promise<void>;
 }
 
 export const ExchangeRateManager: React.FC<ExchangeRateManagerProps> = ({
   exchangeRates,
   todayRate,
+  defaultAuthor = 'Administrador Central',
   onSaveRate,
 }) => {
   const [date, setDate] = useState<string>(getTodayDateString());
   const [rateInput, setRateInput] = useState<string>(todayRate.toString());
-  const [adminName, setAdminName] = useState<string>('Administrador Central');
+  const [adminName, setAdminName] = useState<string>(defaultAuthor);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [successMsg, setSuccessMsg] = useState<string>('');
 

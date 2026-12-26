@@ -3,19 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Network,
   Store,
   PaymentBreakdown,
   ClosureRecord,
   ShiftType,
+  ExchangeRate,
 } from '../types';
 import {
   getTodayDateString,
   generateReceiptCode,
-  calculateClosureMatrix,
-  formatDate,
 } from '../utils/financial';
 import { ClosureCompactCard } from './ClosureCompactCard';
 import { ClosureMatrixView } from './ClosureMatrixView';
@@ -44,10 +43,18 @@ interface CashierFormProps {
   networks: Network[];
   stores: Store[];
   closures?: ClosureRecord[];
+  exchangeRates?: ExchangeRate[];
   todayRate: number;
-  onSubmitClosure: (closure: ClosureRecord) => Promise<void>;
-  onUpdateClosure?: (closure: ClosureRecord) => Promise<void>;
-  onConfirmClosure?: (closureId: string, adminNotes?: string) => Promise<void>;
+  onSubmitClosure: (payload: {
+    receiptCode?: string;
+    date: string;
+    storeId: string;
+    registerNumber: string;
+    cashierName: string;
+    shift: ShiftType;
+    breakdown: PaymentBreakdown;
+    notes?: string;
+  }) => Promise<ClosureRecord>;
   onPrintClosure?: (closure: ClosureRecord) => void;
 }
 
@@ -57,8 +64,6 @@ export const CashierForm: React.FC<CashierFormProps> = ({
   closures = [],
   todayRate,
   onSubmitClosure,
-  onUpdateClosure,
-  onConfirmClosure,
   onPrintClosure,
 }) => {
   // Navigation tab for Cashier
@@ -110,17 +115,51 @@ export const CashierForm: React.FC<CashierFormProps> = ({
   );
   const [formError, setFormError] = useState<string>('');
 
+  // Sync default network when networks load or change
+  useEffect(() => {
+    if (networks.length > 0 && !networks.some((n) => n.id === selectedNetworkId)) {
+      setSelectedNetworkId(networks[0].id);
+    }
+  }, [networks, selectedNetworkId]);
+
   // Filter stores by selected network
   const filteredStores = stores.filter(
     (s) => s.networkId === selectedNetworkId && s.active
   );
 
   // Automatically select first store when network changes
-  React.useEffect(() => {
+  useEffect(() => {
     if (filteredStores.length > 0 && !filteredStores.some((s) => s.id === selectedStoreId)) {
       setSelectedStoreId(filteredStores[0].id);
     }
   }, [selectedNetworkId, stores]);
+
+  // Memoized history filtering (avoids double filter pass on render)
+  const filteredHistory = useMemo(() => {
+    return closures.filter((c) => {
+      if (archiveStoreId !== 'all' && c.storeId !== archiveStoreId) return false;
+      if (c.date) {
+        const parts = c.date.split('-');
+        if (parts.length === 3) {
+          const y = parseInt(parts[0], 10);
+          const m = parseInt(parts[1], 10) - 1;
+          const d = parseInt(parts[2], 10);
+          if (y !== archiveYear) return false;
+          if (m !== archiveMonth) return false;
+          if (archiveDay !== null && d !== archiveDay) return false;
+        }
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          (c.receiptCode || '').toLowerCase().includes(q) ||
+          (c.storeName || '').toLowerCase().includes(q) ||
+          (c.cashierName || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [closures, archiveStoreId, archiveYear, archiveMonth, archiveDay, searchQuery]);
 
   const handleInputChange = (field: keyof PaymentBreakdown, value: string) => {
     const num = parseFloat(value) || 0;
@@ -146,39 +185,28 @@ export const CashierForm: React.FC<CashierFormProps> = ({
     setIsSubmitting(true);
 
     try {
-      const selectedNet = networks.find((n) => n.id === selectedNetworkId);
       const selectedSt = stores.find((s) => s.id === selectedStoreId);
-
       const storeName = selectedSt?.name || 'Tienda';
-      const networkName = selectedNet?.name || 'Red';
       const receiptCode = generateReceiptCode(storeName);
 
-      // Perform backend matrix calculation (hidden from cashier in UI)
-      const matrix = calculateClosureMatrix(breakdown, todayRate);
-
-      const closure: ClosureRecord = {
-        id: `cls-${Date.now()}`,
+      // Server validates breakdown, resolves exchange rate for date, and computes matrix blindly
+      const created = await onSubmitClosure({
         receiptCode,
         date,
-        networkId: selectedNetworkId,
-        networkName,
         storeId: selectedStoreId,
-        storeName,
         registerNumber,
         cashierName: cashierName.trim(),
         shift,
-        exchangeRate: todayRate,
         breakdown,
-        matrix,
         notes: notes.trim(),
-        status: 'pendiente',
-        createdAt: new Date().toISOString(),
-      };
-
-      await onSubmitClosure(closure);
-      setSubmittedClosure(closure);
+      });
+      setSubmittedClosure(created);
     } catch (err) {
-      setFormError('Error al guardar el cierre de caja. Reintente por favor.');
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Error al guardar el cierre de caja. Reintente por favor.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -336,79 +364,21 @@ export const CashierForm: React.FC<CashierFormProps> = ({
             />
           </div>
 
-          {closures.filter((c) => {
-            // Store filter
-            if (archiveStoreId !== 'all' && c.storeId !== archiveStoreId) return false;
-
-            // Date filter
-            if (c.date) {
-              const parts = c.date.split('-');
-              if (parts.length === 3) {
-                const y = parseInt(parts[0], 10);
-                const m = parseInt(parts[1], 10) - 1;
-                const d = parseInt(parts[2], 10);
-
-                if (y !== archiveYear) return false;
-                if (m !== archiveMonth) return false;
-                if (archiveDay !== null && d !== archiveDay) return false;
-              }
-            }
-
-            // Search query
-            if (searchQuery.trim()) {
-              const q = searchQuery.toLowerCase();
-              return (
-                (c.receiptCode || '').toLowerCase().includes(q) ||
-                (c.storeName || '').toLowerCase().includes(q) ||
-                (c.cashierName || '').toLowerCase().includes(q)
-              );
-            }
-            return true;
-          }).length === 0 ? (
+          {filteredHistory.length === 0 ? (
             <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-12 text-center text-slate-400 space-y-3">
               <History className="w-12 h-12 text-slate-600 mx-auto" />
               <p className="text-sm font-medium">No hay cierres de caja guardados que coincidan con los criterios.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {closures
-                .filter((c) => {
-                  // Store filter
-                  if (archiveStoreId !== 'all' && c.storeId !== archiveStoreId) return false;
-
-                  // Date filter
-                  if (c.date) {
-                    const parts = c.date.split('-');
-                    if (parts.length === 3) {
-                      const y = parseInt(parts[0], 10);
-                      const m = parseInt(parts[1], 10) - 1;
-                      const d = parseInt(parts[2], 10);
-
-                      if (y !== archiveYear) return false;
-                      if (m !== archiveMonth) return false;
-                      if (archiveDay !== null && d !== archiveDay) return false;
-                    }
-                  }
-
-                  // Search query
-                  if (searchQuery.trim()) {
-                    const q = searchQuery.toLowerCase();
-                    return (
-                      (c.receiptCode || '').toLowerCase().includes(q) ||
-                      (c.storeName || '').toLowerCase().includes(q) ||
-                      (c.cashierName || '').toLowerCase().includes(q)
-                    );
-                  }
-                  return true;
-                })
-                .map((cls) => (
-                  <ClosureCompactCard
-                    key={cls.id}
-                    closure={cls}
-                    userRole="cajero"
-                    onOpenClosure={(c) => setActiveClosure(c)}
-                  />
-                ))}
+              {filteredHistory.map((cls) => (
+                <ClosureCompactCard
+                  key={cls.id}
+                  closure={cls}
+                  userRole="cajero"
+                  onOpenClosure={(c) => setActiveClosure(c)}
+                />
+              ))}
             </div>
           )}
         </div>
@@ -901,7 +871,7 @@ export const CashierForm: React.FC<CashierFormProps> = ({
             {/* 14. DOLARE POR ENTREGAR */}
             <div>
               <label className="block font-medium text-slate-300 mb-1">
-                14. DOLARE POR ENTREGAR ($) (Físicos retenidos a custodiar)
+                14. DÓLARES POR ENTREGAR ($) (Físicos retenidos a custodiar)
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-2 font-bold text-slate-400">
@@ -922,7 +892,7 @@ export const CashierForm: React.FC<CashierFormProps> = ({
             {/* 15. DEUDA */}
             <div>
               <label className="block font-medium text-slate-300 mb-1">
-                15. DEUDA ($) (Cuentas por cobrar / fias del turno)
+                15. DEUDA ($) (Cuentas por cobrar / fiados del turno)
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-2 font-bold text-slate-400">
@@ -988,16 +958,8 @@ export const CashierForm: React.FC<CashierFormProps> = ({
             <ClosureMatrixView
               closure={activeClosure}
               userRole="cajero"
-              onUpdateClosure={async (updated) => {
-                if (onUpdateClosure) await onUpdateClosure(updated);
-                setActiveClosure(updated);
-              }}
-              onConfirmClosure={async (id, notes) => {
-                if (onConfirmClosure) await onConfirmClosure(id, notes);
-                setActiveClosure(null);
-              }}
               onClose={() => setActiveClosure(null)}
-              onPrint={onPrintClosure}
+              onPrint={activeClosure.status === 'confirmado' ? onPrintClosure : undefined}
             />
           </div>
         </div>

@@ -5,7 +5,15 @@
 
 import React, { useState } from 'react';
 import { ClosureRecord, Store, Network } from '../types';
-import { formatBs, formatUSD, formatDate, getTodayDateString } from '../utils/financial';
+import {
+  formatBs,
+  formatUSD,
+  formatDate,
+  getTodayDateString,
+  getDaysAgoDateString,
+  getMonthStartDateString,
+  downloadSafeCSV,
+} from '../utils/financial';
 import {
   FileText,
   Calendar,
@@ -44,12 +52,8 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
   // Single date filter
   const [singleDate, setSingleDate] = useState<string>(getTodayDateString());
 
-  // Date range filter
-  const [startDate, setStartDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 7); // Default last 7 days
-    return d.toISOString().split('T')[0];
-  });
+  // Date range filter (local timezone)
+  const [startDate, setStartDate] = useState<string>(() => getDaysAgoDateString(7));
   const [endDate, setEndDate] = useState<string>(getTodayDateString());
 
   // Quick preset filter
@@ -64,10 +68,9 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
   // Search filter (cajero or store)
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Handle Quick Presets
+  // Handle Quick Presets (all local timezone)
   const applyPreset = (p: 'hoy' | 'ayer' | 'semana' | 'mes' | 'todos') => {
     setPreset(p);
-    const today = new Date();
     const todayStr = getTodayDateString();
 
     if (p === 'hoy') {
@@ -75,19 +78,14 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
       setSingleDate(todayStr);
     } else if (p === 'ayer') {
       setFilterMode('single');
-      const yer = new Date();
-      yer.setDate(today.getDate() - 1);
-      setSingleDate(yer.toISOString().split('T')[0]);
+      setSingleDate(getDaysAgoDateString(1));
     } else if (p === 'semana') {
       setFilterMode('range');
-      const wAgo = new Date();
-      wAgo.setDate(today.getDate() - 7);
-      setStartDate(wAgo.toISOString().split('T')[0]);
+      setStartDate(getDaysAgoDateString(7));
       setEndDate(todayStr);
     } else if (p === 'mes') {
       setFilterMode('range');
-      const mStart = new Date(today.getFullYear(), today.getMonth(), 1);
-      setStartDate(mStart.toISOString().split('T')[0]);
+      setStartDate(getMonthStartDateString());
       setEndDate(todayStr);
     } else if (p === 'todos') {
       setFilterMode('range');
@@ -151,11 +149,21 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
   const countSobrantes = filteredClosures.filter((c) => c.matrix.cuadreEstado === 'sobrante').length;
   const countFaltantes = filteredClosures.filter((c) => c.matrix.cuadreEstado === 'faltante').length;
 
-  // CSV Export Handler
+  // CSV Export Handler (sanitized against formula injection + UTF-8 BOM)
   const handleExportCSV = () => {
     if (filteredClosures.length === 0) return;
 
-    const headers = ['Fecha', 'Turno', 'Cajero', 'Empresa/Tienda', 'Caja', 'Tasa (Bs)', 'Resultado ($)', 'Resultado (Bs)', 'Estado Cuadre'];
+    const headers = [
+      'Fecha',
+      'Turno',
+      'Cajero',
+      'Empresa/Tienda',
+      'Caja',
+      'Tasa (Bs)',
+      'Resultado ($)',
+      'Resultado (Bs)',
+      'Estado Cuadre',
+    ];
     const rows = filteredClosures.map((c) => {
       const rate = c.exchangeRate || 1;
       const diffUSD = c.matrix?.diferenciaTotalFinalUSD || 0;
@@ -165,26 +173,17 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
       return [
         c.date,
         (c.shift || '').toUpperCase(),
-        `"${(c.cashierName || '').replace(/"/g, '""')}"`,
-        `"${(c.storeName || '').replace(/"/g, '""')}"`,
-        `"${(c.registerNumber || '').replace(/"/g, '""')}"`,
-        rate,
+        c.cashierName || '',
+        c.storeName || '',
+        c.registerNumber || '',
+        rate.toFixed(2),
         diffUSD.toFixed(2),
         diffBs.toFixed(2),
         state.toUpperCase(),
       ];
     });
 
-    const csvContent = [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `mini_reporte_resultado_cajas_${getTodayDateString()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadSafeCSV(headers, rows, `mini_reporte_resultado_cajas_${getTodayDateString()}.csv`);
   };
 
   // Print Handler
@@ -258,7 +257,7 @@ export const CashResultMiniReport: React.FC<CashResultMiniReportProps> = ({
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              Por Día Especifico
+              Por Día Específico
             </button>
             <button
               onClick={() => setFilterMode('range')}

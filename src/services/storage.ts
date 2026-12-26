@@ -10,155 +10,110 @@ import {
   ExchangeRate,
   AppSettings,
   AdminUser,
+  AuthUser,
+  PaymentBreakdown,
 } from '../types';
-import {
-  INITIAL_NETWORKS,
-  INITIAL_STORES,
-  INITIAL_CLOSURES,
-  INITIAL_EXCHANGE_RATES,
-  DEFAULT_APP_SETTINGS,
-  INITIAL_ADMINISTRATORS,
-} from '../data/initialData';
-import { getTodayDateString, calculateClosureMatrix } from '../utils/financial';
+import { getTodayDateString } from '../utils/financial';
 
-const KEYS = {
-  NETWORKS: 'fv_grupo_networks_v2',
-  STORES: 'fv_grupo_stores_v2',
-  CLOSURES: 'fv_grupo_closures_v2',
-  EXCHANGE_RATES: 'fv_grupo_exchange_rates_v2',
-  SETTINGS: 'fv_grupo_settings_v2',
-  ADMINISTRATORS: 'fv_grupo_administrators_v2',
-};
+// Strict REST API Helper (no silent fallback to localStorage; propagates real errors)
+async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`/api${endpoint}`, {
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers || {}),
+    },
+    ...options,
+  });
 
-// LocalStorage Helper with fallback initializers
-function getItem<T>(key: string, defaultValue: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return defaultValue;
-    return JSON.parse(raw);
-  } catch (err) {
-    console.warn(`Error reading key ${key} from localStorage:`, err);
-    return defaultValue;
-  }
-}
-
-function setItem<T>(key: string, value: T): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch (err) {
-    console.warn(`Error writing key ${key} to localStorage:`, err);
-  }
-}
-
-// REST API Helper
-async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T | null> {
-  try {
-    const res = await fetch(`/api${endpoint}`, {
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      ...options,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP Error ${res.status}`);
+  const text = await res.text();
+  let data: any = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
     }
-    return await res.json();
-  } catch (err) {
-    // Return null on failure so caller falls back gracefully to LocalStorage
-    return null;
   }
+
+  if (!res.ok) {
+    const message = data?.error || `Error de servidor (HTTP ${res.status})`;
+    throw new Error(message);
+  }
+
+  return data as T;
 }
 
 export const StorageService = {
+  // --- AUTH ---
+  async getCurrentUser(): Promise<AuthUser | null> {
+    const res = await apiFetch<{ user: AuthUser | null }>('/auth/me');
+    return res.user;
+  },
+
+  async getLoginUsers(role: 'admin' | 'master' = 'admin'): Promise<AuthUser[]> {
+    return apiFetch<AuthUser[]>(`/auth/users?role=${encodeURIComponent(role)}`);
+  },
+
+  async login(userId: string, pin: string, requiredRole: 'admin' | 'master'): Promise<AuthUser> {
+    const res = await apiFetch<{ user: AuthUser }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ userId, pin, requiredRole }),
+    });
+    return res.user;
+  },
+
+  async verifyAdminPin(userId: string, pin: string): Promise<AuthUser> {
+    const res = await apiFetch<{ user: AuthUser }>('/auth/verify', {
+      method: 'POST',
+      body: JSON.stringify({ userId, pin }),
+    });
+    return res.user;
+  },
+
+  async logout(): Promise<void> {
+    await apiFetch('/auth/logout', { method: 'POST' });
+  },
+
   // --- NETWORKS ---
   async getNetworks(): Promise<Network[]> {
-    const apiData = await apiFetch<Network[]>('/networks');
-    if (apiData) {
-      setItem(KEYS.NETWORKS, apiData);
-      return apiData;
-    }
-    return getItem<Network[]>(KEYS.NETWORKS, INITIAL_NETWORKS);
+    return apiFetch<Network[]>('/networks');
   },
 
   async saveNetwork(network: Partial<Network> & { name: string }): Promise<Network[]> {
-    const current = await this.getNetworks();
-    let updated: Network[];
-    
-    if (network.id) {
-      updated = current.map((n) => (n.id === network.id ? { ...n, ...network } : n));
-    } else {
-      const newNet: Network = {
-        id: `net-${Date.now()}`,
-        name: network.name,
-        description: network.description || '',
-        order: current.length + 1,
-        createdAt: new Date().toISOString(),
-      };
-      updated = [...current, newNet];
-    }
-
-    setItem(KEYS.NETWORKS, updated);
-    await apiFetch('/networks', { method: 'POST', body: JSON.stringify(updated) });
-    return updated;
+    return apiFetch<Network[]>('/networks', {
+      method: 'POST',
+      body: JSON.stringify(network),
+    });
   },
 
   async deleteNetwork(networkId: string): Promise<Network[]> {
-    const current = await this.getNetworks();
-    const updated = current.filter((n) => n.id !== networkId);
-    setItem(KEYS.NETWORKS, updated);
-    await apiFetch(`/networks/${networkId}`, { method: 'DELETE' });
-    return updated;
+    return apiFetch<Network[]>(`/networks/${encodeURIComponent(networkId)}`, {
+      method: 'DELETE',
+    });
   },
 
   // --- STORES ---
   async getStores(): Promise<Store[]> {
-    const apiData = await apiFetch<Store[]>('/stores');
-    if (apiData) {
-      setItem(KEYS.STORES, apiData);
-      return apiData;
-    }
-    return getItem<Store[]>(KEYS.STORES, INITIAL_STORES);
+    return apiFetch<Store[]>('/stores');
   },
 
   async saveStore(store: Partial<Store> & { name: string; networkId: string }): Promise<Store[]> {
-    const current = await this.getStores();
-    let updated: Store[];
-
-    if (store.id) {
-      updated = current.map((s) => (s.id === store.id ? { ...s, ...store } : s));
-    } else {
-      const newStore: Store = {
-        id: `st-${Date.now()}`,
-        name: store.name,
-        networkId: store.networkId,
-        address: store.address || '',
-        active: store.active !== undefined ? store.active : true,
-        createdAt: new Date().toISOString(),
-      };
-      updated = [...current, newStore];
-    }
-
-    setItem(KEYS.STORES, updated);
-    await apiFetch('/stores', { method: 'POST', body: JSON.stringify(updated) });
-    return updated;
+    return apiFetch<Store[]>('/stores', {
+      method: 'POST',
+      body: JSON.stringify(store),
+    });
   },
 
   async deleteStore(storeId: string): Promise<Store[]> {
-    const current = await this.getStores();
-    const updated = current.filter((s) => s.id !== storeId);
-    setItem(KEYS.STORES, updated);
-    await apiFetch(`/stores/${storeId}`, { method: 'DELETE' });
-    return updated;
+    return apiFetch<Store[]>(`/stores/${encodeURIComponent(storeId)}`, {
+      method: 'DELETE',
+    });
   },
 
   // --- EXCHANGE RATES ---
   async getExchangeRates(): Promise<ExchangeRate[]> {
-    const apiData = await apiFetch<ExchangeRate[]>('/exchange-rates');
-    if (apiData) {
-      setItem(KEYS.EXCHANGE_RATES, apiData);
-      return apiData;
-    }
-    return getItem<ExchangeRate[]>(KEYS.EXCHANGE_RATES, INITIAL_EXCHANGE_RATES);
+    return apiFetch<ExchangeRate[]>('/exchange-rates');
   },
 
   async getTodayExchangeRate(): Promise<number> {
@@ -166,7 +121,6 @@ export const StorageService = {
     const rates = await this.getExchangeRates();
     const found = rates.find((r) => r.date === today);
     if (found) return found.rate;
-    // Fallback to latest rate or default settings rate
     if (rates.length > 0) {
       const sorted = [...rates].sort((a, b) => b.date.localeCompare(a.date));
       return sorted[0].rate;
@@ -175,162 +129,103 @@ export const StorageService = {
     return settings.defaultExchangeRate;
   },
 
-  async saveExchangeRate(date: string, rate: number, setBy = 'Administrador'): Promise<ExchangeRate[]> {
-    const current = await this.getExchangeRates();
-    const existingIndex = current.findIndex((r) => r.date === date);
-    let updated: ExchangeRate[];
-
-    if (existingIndex >= 0) {
-      updated = [...current];
-      updated[existingIndex] = {
-        ...updated[existingIndex],
-        rate,
-        setBy,
-        updatedAt: new Date().toISOString(),
-      };
-    } else {
-      const newRate: ExchangeRate = {
-        id: `rate-${Date.now()}`,
-        date,
-        rate,
-        setBy,
-        updatedAt: new Date().toISOString(),
-      };
-      updated = [newRate, ...current];
-    }
-
-    setItem(KEYS.EXCHANGE_RATES, updated);
-    await apiFetch('/exchange-rates', { method: 'POST', body: JSON.stringify({ date, rate, setBy }) });
-    return updated;
+  async saveExchangeRate(
+    date: string,
+    rate: number,
+    setBy?: string
+  ): Promise<ExchangeRate[]> {
+    return apiFetch<ExchangeRate[]>('/exchange-rates', {
+      method: 'POST',
+      body: JSON.stringify({ date, rate, setBy }),
+    });
   },
 
   // --- CLOSURES ---
   async getClosures(): Promise<ClosureRecord[]> {
-    const apiData = await apiFetch<ClosureRecord[]>('/closures');
-    const rawList = apiData || getItem<ClosureRecord[]>(KEYS.CLOSURES, INITIAL_CLOSURES);
-    return rawList.map((c) => ({
-      ...c,
-      matrix: calculateClosureMatrix(c.breakdown, c.exchangeRate),
-    }));
+    return apiFetch<ClosureRecord[]>('/closures');
   },
 
-  async saveClosure(closure: ClosureRecord): Promise<ClosureRecord[]> {
-    const current = await this.getClosures();
-    const existingIndex = current.findIndex((c) => c.id === closure.id);
-    let updated: ClosureRecord[];
+  async createClosure(closure: {
+    receiptCode?: string;
+    date: string;
+    storeId: string;
+    registerNumber: string;
+    cashierName: string;
+    shift: ClosureRecord['shift'];
+    breakdown: PaymentBreakdown;
+    notes?: string;
+  }): Promise<ClosureRecord> {
+    return apiFetch<ClosureRecord>('/closures', {
+      method: 'POST',
+      body: JSON.stringify(closure),
+    });
+  },
 
-    if (existingIndex >= 0) {
-      updated = [...current];
-      updated[existingIndex] = closure;
-    } else {
-      updated = [closure, ...current];
+  async updateClosure(
+    id: string,
+    payload: {
+      breakdown: PaymentBreakdown;
+      exchangeRate: number;
+      adminNotes?: string;
+      reason: string;
+      actingAdminId?: string;
     }
-
-    setItem(KEYS.CLOSURES, updated);
-    await apiFetch('/closures', { method: 'POST', body: JSON.stringify(closure) });
-    return updated;
+  ): Promise<ClosureRecord> {
+    return apiFetch<ClosureRecord>(`/closures/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 
   async confirmClosure(
     id: string,
-    confirmedBy: string = 'Administrador',
-    adminNotes?: string
-  ): Promise<ClosureRecord[]> {
-    const current = await this.getClosures();
-    const updated = current.map((c) => {
-      if (c.id === id) {
-        return {
-          ...c,
-          status: 'confirmado' as const,
-          confirmedAt: new Date().toISOString(),
-          confirmedBy,
-          adminNotes: adminNotes !== undefined ? adminNotes : c.adminNotes,
-        };
-      }
-      return c;
-    });
-
-    setItem(KEYS.CLOSURES, updated);
-    await apiFetch(`/closures/${id}/confirm`, {
+    payload: {
+      adminNotes?: string;
+      actingAdminId?: string;
+      breakdown?: PaymentBreakdown;
+      exchangeRate?: number;
+      reason?: string;
+    }
+  ): Promise<ClosureRecord> {
+    return apiFetch<ClosureRecord>(`/closures/${encodeURIComponent(id)}/confirm`, {
       method: 'PATCH',
-      body: JSON.stringify({ confirmedBy, adminNotes }),
+      body: JSON.stringify(payload),
     });
-    return updated;
   },
 
-  async deleteClosure(id: string): Promise<ClosureRecord[]> {
-    const current = await this.getClosures();
-    const updated = current.filter((c) => c.id !== id);
-    setItem(KEYS.CLOSURES, updated);
-    await apiFetch(`/closures/${id}`, { method: 'DELETE' });
-    return updated;
+  async deleteClosure(id: string): Promise<void> {
+    await apiFetch(`/closures/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   // --- SETTINGS ---
   async getSettings(): Promise<AppSettings> {
-    const apiData = await apiFetch<AppSettings>('/settings');
-    if (apiData) {
-      setItem(KEYS.SETTINGS, apiData);
-      return apiData;
-    }
-    return getItem<AppSettings>(KEYS.SETTINGS, DEFAULT_APP_SETTINGS);
+    return apiFetch<AppSettings>('/settings');
   },
 
   async saveSettings(settings: Partial<AppSettings>): Promise<AppSettings> {
-    const current = await this.getSettings();
-    const updated = { ...current, ...settings };
-    setItem(KEYS.SETTINGS, updated);
-    await apiFetch('/settings', { method: 'POST', body: JSON.stringify(updated) });
-    return updated;
+    return apiFetch<AppSettings>('/settings', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    });
   },
 
   // --- ADMINISTRATORS ---
   async getAdministrators(): Promise<AdminUser[]> {
-    const apiData = await apiFetch<AdminUser[]>('/administrators');
-    if (apiData) {
-      setItem(KEYS.ADMINISTRATORS, apiData);
-      return apiData;
-    }
-    return getItem<AdminUser[]>(KEYS.ADMINISTRATORS, INITIAL_ADMINISTRATORS);
+    return apiFetch<AdminUser[]>('/administrators');
   },
 
-  async saveAdministrator(admin: Partial<AdminUser> & { fullName: string; pin: string }): Promise<AdminUser[]> {
-    const current = await this.getAdministrators();
-    let updated: AdminUser[];
-    if (admin.id) {
-      updated = current.map((a) => (a.id === admin.id ? { ...a, ...admin } as AdminUser : a));
-    } else {
-      const newAdmin: AdminUser = {
-        id: `adm-${Date.now()}`,
-        fullName: admin.fullName,
-        pin: admin.pin,
-        role: admin.role || 'admin',
-        roleDescription: admin.roleDescription || 'Administrador Autorizado',
-        active: admin.active !== undefined ? admin.active : true,
-        createdAt: new Date().toISOString(),
-      };
-      updated = [...current, newAdmin];
-    }
-    setItem(KEYS.ADMINISTRATORS, updated);
-    await apiFetch('/administrators', { method: 'POST', body: JSON.stringify(updated) });
-    return updated;
+  async saveAdministrator(
+    admin: Partial<AdminUser> & { fullName: string }
+  ): Promise<AdminUser[]> {
+    return apiFetch<AdminUser[]>('/administrators', {
+      method: 'POST',
+      body: JSON.stringify(admin),
+    });
   },
 
   async deleteAdministrator(id: string): Promise<AdminUser[]> {
-    const current = await this.getAdministrators();
-    const updated = current.filter((a) => a.id !== id);
-    setItem(KEYS.ADMINISTRATORS, updated);
-    await apiFetch(`/administrators/${id}`, { method: 'DELETE' });
-    return updated;
-  },
-
-  async resetToDefaults(): Promise<void> {
-    setItem(KEYS.NETWORKS, INITIAL_NETWORKS);
-    setItem(KEYS.STORES, INITIAL_STORES);
-    setItem(KEYS.CLOSURES, INITIAL_CLOSURES);
-    setItem(KEYS.EXCHANGE_RATES, INITIAL_EXCHANGE_RATES);
-    setItem(KEYS.SETTINGS, DEFAULT_APP_SETTINGS);
-    setItem(KEYS.ADMINISTRATORS, INITIAL_ADMINISTRATORS);
-    await apiFetch('/reset', { method: 'POST' });
+    return apiFetch<AdminUser[]>(`/administrators/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 };

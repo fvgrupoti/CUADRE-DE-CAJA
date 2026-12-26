@@ -4,13 +4,12 @@
  */
 
 import React, { useState } from 'react';
-import { UserRole, Network, Store, ClosureRecord, AdminUser } from '../types';
+import { UserRole, Network, Store, ClosureRecord, AdminUser, PaymentBreakdown } from '../types';
 import { formatBs, formatUSD, formatDate, getTodayDateString } from '../utils/financial';
 import { ClosureMatrixView } from './ClosureMatrixView';
 import { ClosureCompactCard } from './ClosureCompactCard';
 import { ClosureArchiveNavigator } from './ClosureArchiveNavigator';
 import { CashResultMiniReport } from './CashResultMiniReport';
-import { AdminManagerModal } from './AdminManagerModal';
 import {
   Search,
   Filter,
@@ -41,16 +40,30 @@ interface AdminDashboardProps {
   networks: Network[];
   stores: Store[];
   closures: ClosureRecord[];
-  todayRate: number;
-  adminPin?: string;
   administrators?: AdminUser[];
-  onUpdateClosure: (updated: ClosureRecord) => Promise<void>;
-  onConfirmClosure: (id: string, adminNotes?: string, confirmedBy?: string) => Promise<void>;
+  onUpdateClosure: (
+    id: string,
+    payload: {
+      breakdown: PaymentBreakdown;
+      exchangeRate: number;
+      adminNotes?: string;
+      reason: string;
+      actingAdminId?: string;
+    }
+  ) => Promise<ClosureRecord>;
+  onConfirmClosure: (
+    id: string,
+    payload: {
+      adminNotes?: string;
+      actingAdminId?: string;
+      breakdown?: PaymentBreakdown;
+      exchangeRate?: number;
+      reason?: string;
+    }
+  ) => Promise<ClosureRecord>;
   onDeleteClosure: (id: string) => Promise<void>;
   onPrintClosure: (closure: ClosureRecord) => void;
-  onAddAdmin?: (newAdmin: Omit<AdminUser, 'id' | 'createdAt'>) => void;
-  onUpdateAdmin?: (updatedAdmin: AdminUser) => void;
-  onDeleteAdmin?: (id: string) => void;
+  onOpenUsersTab?: () => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -58,16 +71,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   networks,
   stores,
   closures,
-  todayRate,
-  adminPin = 'admin123',
   administrators = [],
   onUpdateClosure,
   onConfirmClosure,
   onDeleteClosure,
   onPrintClosure,
-  onAddAdmin,
-  onUpdateAdmin,
-  onDeleteAdmin,
+  onOpenUsersTab,
 }) => {
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,9 +84,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [networkFilter, setNetworkFilter] = useState<string>('all');
   const [storeFilter, setStoreFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<string>('');
-
-  // Admin Manager Modal State
-  const [showAdminManagerModal, setShowAdminManagerModal] = useState<boolean>(false);
 
   // Section 7 Month / Day / Store Archive Navigator States
   const now = new Date();
@@ -345,9 +351,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* View Mode Switcher & Admin Manager Button */}
           <div className="flex flex-wrap items-center gap-2">
-            {userRole === 'master' && (
+            {userRole === 'master' && onOpenUsersTab && (
               <button
-                onClick={() => setShowAdminManagerModal(true)}
+                type="button"
+                onClick={onOpenUsersTab}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl border text-xs font-bold transition-all bg-amber-950/80 border-amber-500/50 text-amber-300 hover:bg-amber-900 shadow-md shadow-amber-500/10"
               >
                 <Crown className="w-4 h-4 text-amber-400" />
@@ -415,7 +422,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <ClosureCompactCard
                 key={closure.id}
                 closure={closure}
-                userRole="admin"
+                userRole={userRole}
                 onOpenClosure={(c) => setActiveClosure(c)}
                 onPrintClosure={onPrintClosure}
                 onDeleteClosure={onDeleteClosure}
@@ -563,34 +570,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="w-full max-w-7xl my-auto max-h-[96vh] flex flex-col">
             <ClosureMatrixView
               closure={activeClosure}
-              userRole="admin"
-              adminPin={adminPin}
-              administrators={administrators}
-              onUpdateClosure={async (updated) => {
-                await onUpdateClosure(updated);
+              userRole={userRole}
+              onUpdateClosure={async (id, payload) => {
+                const updated = await onUpdateClosure(id, payload);
                 setActiveClosure(updated);
+                return updated;
               }}
-              onConfirmClosure={async (id, notes, confirmedBy) => {
-                await onConfirmClosure(id, notes, confirmedBy);
+              onConfirmClosure={async (id, payload) => {
+                const confirmed = await onConfirmClosure(id, payload);
                 setActiveClosure(null);
+                return confirmed;
               }}
               onClose={() => setActiveClosure(null)}
               onPrint={onPrintClosure}
             />
           </div>
         </div>
-      )}
-
-      {/* Modal for Admin Users Management */}
-      {onAddAdmin && onUpdateAdmin && onDeleteAdmin && (
-        <AdminManagerModal
-          isOpen={showAdminManagerModal}
-          onClose={() => setShowAdminManagerModal(false)}
-          administrators={administrators}
-          onAddAdmin={onAddAdmin}
-          onUpdateAdmin={onUpdateAdmin}
-          onDeleteAdmin={onDeleteAdmin}
-        />
       )}
 
     </div>

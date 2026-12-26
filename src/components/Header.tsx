@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { UserRole } from '../types';
+import { UserRole, AuthUser } from '../types';
 import {
   Building2,
   Lock,
@@ -14,14 +14,16 @@ import {
   BarChart3,
   DollarSign,
   Settings,
-  ShieldAlert,
   Crown,
   ShieldCheck,
+  LogOut,
 } from 'lucide-react';
 
 interface HeaderProps {
   role: UserRole;
+  currentUser: AuthUser | null;
   onRoleChange: (newRole: UserRole) => void;
+  onLogout: () => void;
   activeAdminTab: 'dashboard' | 'users' | 'reports' | 'exchange' | 'companies' | 'settings';
   onAdminTabChange: (tab: 'dashboard' | 'users' | 'reports' | 'exchange' | 'companies' | 'settings') => void;
   todayRate: number;
@@ -30,7 +32,9 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   role,
+  currentUser,
   onRoleChange,
+  onLogout,
   activeAdminTab,
   onAdminTabChange,
   todayRate,
@@ -214,18 +218,29 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* Role indicator badge */}
-            <div className="shrink-0 pl-2">
+            {/* Role indicator badge & Logout */}
+            <div className="shrink-0 pl-2 flex items-center gap-2">
               {role === 'master' ? (
                 <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-500/40 px-3 py-1 rounded-xl text-amber-300 font-extrabold text-[11px] shadow-sm">
-                  <Crown className="w-3.5 h-3.5 text-amber-400 animate-bounce" />
-                  <span>Nivel 1: Master Central</span>
+                  <Crown className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{currentUser?.fullName || 'Nivel 1: Master'}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 bg-purple-500/15 border border-purple-500/40 px-3 py-1 rounded-xl text-purple-300 font-extrabold text-[11px] shadow-sm">
                   <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Nivel 2: Administrador</span>
+                  <span>{currentUser?.fullName || 'Nivel 2: Administrador'}</span>
                 </div>
+              )}
+              {currentUser && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800/60 text-[11px] font-bold transition-colors"
+                  title="Cerrar sesión administrativa"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Salir</span>
+                </button>
               )}
             </div>
           </div>
