@@ -132,3 +132,73 @@ export interface AppSettings {
   adminPin?: string;
   defaultExchangeRate: number;
 }
+
+// -------------------------------------------------------------
+// ODOO POS INTEGRATION & LINE-BY-LINE RECONCILIATION TYPES
+// -------------------------------------------------------------
+
+export interface OdooPaymentLine {
+  paymentMethodId: number;
+  paymentMethodName: string;
+  paymentCount: number;
+  expectedUSD: number;
+  expectedBs: number;
+  declaredUSD: number;
+  declaredBs: number;
+  differenceUSD: number;
+  differenceBs: number;
+  lineStatus: 'cuadrado' | 'sobrante' | 'faltante';
+  notes?: string;
+}
+
+export interface OdooSessionRecord {
+  id: string;
+  odooSessionId: number;
+  sessionName: string;
+  companyId?: number;
+  companyName: string;
+  posConfigName: string;
+  cashierName: string;
+  date: string;
+  startAt?: string;
+  stopAt?: string;
+  odooState: string;
+  impliedRate: number;
+  lines: OdooPaymentLine[];
+  totalExpectedUSD: number;
+  totalExpectedBs: number;
+  totalDeclaredUSD: number;
+  totalDeclaredBs: number;
+  totalDifferenceUSD: number;
+  totalDifferenceBs: number;
+  reconciliationStatus: 'pendiente' | 'conciliado';
+  cuadreEstado: 'perfecto' | 'sobrante' | 'faltante';
+  source: 'api' | 'webhook' | 'demo';
+  syncedAt: string;
+  reconciledAt?: string;
+  reconciledBy?: string;
+  adminNotes?: string;
+}
+
+export interface OdooConfig {
+  enabled: boolean;
+  url: string;
+  database: string;
+  username: string;
+  bsAmountField: string;
+  companyIds?: number[];
+  hasApiKey?: boolean;
+  hasWebhookSecret?: boolean;
+  lastSyncAt?: string;
+}
+
+export interface OdooConfigUpdate {
+  enabled?: boolean;
+  url?: string;
+  database?: string;
+  username?: string;
+  apiKey?: string;
+  bsAmountField?: string;
+  companyIds?: number[];
+  webhookSecret?: string;
+}

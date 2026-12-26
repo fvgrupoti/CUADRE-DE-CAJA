@@ -14,11 +14,13 @@ import {
   AdminUser,
   AuthUser,
   PaymentBreakdown,
+  OdooSessionRecord,
 } from './types';
 import { StorageService } from './services/storage';
-import { Header } from './components/Header';
+import { Header, AdminTabKey } from './components/Header';
 import { CashierForm } from './components/CashierForm';
 import { AdminDashboard } from './components/AdminDashboard';
+import { OdooReconciliationPanel } from './components/OdooReconciliationPanel';
 import { ReportsModule } from './components/ReportsModule';
 import { ExchangeRateManager } from './components/ExchangeRateManager';
 import { CompanyManagement } from './components/CompanyManagement';
@@ -34,6 +36,7 @@ export default function App() {
   const [closures, setClosures] = useState<ClosureRecord[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [administrators, setAdministrators] = useState<AdminUser[]>([]);
+  const [odooSessions, setOdooSessions] = useState<OdooSessionRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>({
     defaultExchangeRate: 62.5,
   });
@@ -47,9 +50,7 @@ export default function App() {
   const [showAdminPinModal, setShowAdminPinModal] = useState<boolean>(false);
   const [requiredLoginRole, setRequiredLoginRole] = useState<'admin' | 'master'>('admin');
 
-  const [activeAdminTab, setActiveAdminTab] = useState<
-    'dashboard' | 'users' | 'reports' | 'exchange' | 'companies' | 'settings'
-  >('dashboard');
+  const [activeAdminTab, setActiveAdminTab] = useState<AdminTabKey>('dashboard');
 
   // Print Voucher Modal
   const [printClosure, setPrintClosure] = useState<ClosureRecord | null>(null);
@@ -83,10 +84,15 @@ export default function App() {
       setTodayRate(rateToday);
 
       if (me && (me.role === 'admin' || me.role === 'master')) {
-        const admins = await StorageService.getAdministrators();
+        const [admins, oSessions] = await Promise.all([
+          StorageService.getAdministrators(),
+          StorageService.getOdooSessions(),
+        ]);
         setAdministrators(admins);
+        setOdooSessions(oSessions);
       } else {
         setAdministrators([]);
+        setOdooSessions([]);
       }
     } catch (err) {
       setGlobalError(
@@ -103,14 +109,16 @@ export default function App() {
     loadData();
   }, [loadData]);
 
-  // Refresh closures & admin directory after privilege escalation
+  // Refresh closures, Odoo sessions & admin directory after privilege escalation
   const refreshPrivilegedData = async () => {
-    const [cls, admins] = await Promise.all([
+    const [cls, admins, oSessions] = await Promise.all([
       StorageService.getClosures(),
       StorageService.getAdministrators(),
+      StorageService.getOdooSessions(),
     ]);
     setClosures(cls);
     setAdministrators(admins);
+    setOdooSessions(oSessions);
   };
 
   // Strict RBAC role switch
@@ -150,6 +158,7 @@ export default function App() {
       setCurrentUser(null);
       setRole('cajero');
       setAdministrators([]);
+      setOdooSessions([]);
       setActiveAdminTab('dashboard');
       const cls = await StorageService.getClosures();
       setClosures(cls);
@@ -271,6 +280,7 @@ export default function App() {
   };
 
   const pendingCount = closures.filter((c) => c.status === 'pendiente').length;
+  const pendingOdooCount = odooSessions.filter((s) => s.reconciliationStatus === 'pendiente').length;
 
   if (isLoading) {
     return (
@@ -298,6 +308,7 @@ export default function App() {
           onAdminTabChange={setActiveAdminTab}
           todayRate={todayRate}
           pendingCount={pendingCount}
+          pendingOdooCount={pendingOdooCount}
         />
 
         {globalError && (
@@ -348,6 +359,14 @@ export default function App() {
                   onDeleteClosure={handleDeleteClosure}
                   onPrintClosure={(c) => setPrintClosure(c)}
                   onOpenUsersTab={() => setActiveAdminTab('users')}
+                />
+              )}
+
+              {activeAdminTab === 'odoo' && (
+                <OdooReconciliationPanel
+                  userRole={role}
+                  sessions={odooSessions}
+                  onSessionsChange={setOdooSessions}
                 />
               )}
 

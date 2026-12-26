@@ -17,17 +17,21 @@ import {
   Crown,
   ShieldCheck,
   LogOut,
+  PlugZap,
 } from 'lucide-react';
+
+export type AdminTabKey = 'dashboard' | 'odoo' | 'users' | 'reports' | 'exchange' | 'companies' | 'settings';
 
 interface HeaderProps {
   role: UserRole;
   currentUser: AuthUser | null;
   onRoleChange: (newRole: UserRole) => void;
   onLogout: () => void;
-  activeAdminTab: 'dashboard' | 'users' | 'reports' | 'exchange' | 'companies' | 'settings';
-  onAdminTabChange: (tab: 'dashboard' | 'users' | 'reports' | 'exchange' | 'companies' | 'settings') => void;
+  activeAdminTab: AdminTabKey;
+  onAdminTabChange: (tab: AdminTabKey) => void;
   todayRate: number;
   pendingCount: number;
+  pendingOdooCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -39,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
   onAdminTabChange,
   todayRate,
   pendingCount,
+  pendingOdooCount = 0,
 }) => {
   return (
     <header className="bg-slate-900/90 backdrop-blur-md text-white shadow-2xl border-b border-slate-800/80 sticky top-0 z-40">
@@ -151,6 +156,23 @@ export const Header: React.FC<HeaderProps> = ({
                 {pendingCount > 0 && (
                   <span className="px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full font-black">
                     {pendingCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                onClick={() => onAdminTabChange('odoo')}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold transition-all whitespace-nowrap ${
+                  activeAdminTab === 'odoo'
+                    ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/40 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                }`}
+              >
+                <PlugZap className="w-4 h-4 text-emerald-400" />
+                <span>Conciliación Odoo POS</span>
+                {pendingOdooCount > 0 && (
+                  <span className="px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full font-black">
+                    {pendingOdooCount}
                   </span>
                 )}
               </button>

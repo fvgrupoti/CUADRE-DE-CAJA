@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { PaymentBreakdown, CalculatedMatrix } from '../types';
+import { PaymentBreakdown, CalculatedMatrix, OdooPaymentLine } from '../types';
 
 /**
  * Round to 2 decimal places using integer cents to avoid IEEE-754 drift.
@@ -189,6 +189,98 @@ export function downloadSafeCSV(
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Recalculates per-method and consolidated reconciliation totals for an Odoo POS session.
+ */
+export function calculateOdooReconciliation(
+  rawLines: Array<{
+    paymentMethodId: number;
+    paymentMethodName: string;
+    paymentCount: number;
+    expectedUSD: number;
+    expectedBs: number;
+    declaredUSD?: number;
+    declaredBs?: number;
+    notes?: string;
+  }>
+): {
+  lines: OdooPaymentLine[];
+  impliedRate: number;
+  totalExpectedUSD: number;
+  totalExpectedBs: number;
+  totalDeclaredUSD: number;
+  totalDeclaredBs: number;
+  totalDifferenceUSD: number;
+  totalDifferenceBs: number;
+  cuadreEstado: 'perfecto' | 'sobrante' | 'faltante';
+} {
+  let totalExpectedUSD = 0;
+  let totalExpectedBs = 0;
+  let totalDeclaredUSD = 0;
+  let totalDeclaredBs = 0;
+
+  const lines: OdooPaymentLine[] = rawLines.map((line) => {
+    const expectedUSD = roundCents(line.expectedUSD || 0);
+    const expectedBs = roundCents(line.expectedBs || 0);
+    const declaredUSD = roundCents(line.declaredUSD ?? 0);
+    const declaredBs = roundCents(line.declaredBs ?? 0);
+    const differenceUSD = roundCents(declaredUSD - expectedUSD);
+    const differenceBs = roundCents(declaredBs - expectedBs);
+
+    let lineStatus: 'cuadrado' | 'sobrante' | 'faltante' = 'cuadrado';
+    if (differenceUSD > 0.009 || (Math.abs(differenceUSD) <= 0.009 && differenceBs > 0.5)) {
+      lineStatus = 'sobrante';
+    } else if (differenceUSD < -0.009 || (Math.abs(differenceUSD) <= 0.009 && differenceBs < -0.5)) {
+      lineStatus = 'faltante';
+    }
+
+    totalExpectedUSD = roundCents(totalExpectedUSD + expectedUSD);
+    totalExpectedBs = roundCents(totalExpectedBs + expectedBs);
+    totalDeclaredUSD = roundCents(totalDeclaredUSD + declaredUSD);
+    totalDeclaredBs = roundCents(totalDeclaredBs + declaredBs);
+
+    return {
+      paymentMethodId: line.paymentMethodId,
+      paymentMethodName: line.paymentMethodName,
+      paymentCount: line.paymentCount || 0,
+      expectedUSD,
+      expectedBs,
+      declaredUSD,
+      declaredBs,
+      differenceUSD,
+      differenceBs,
+      lineStatus,
+      notes: line.notes,
+    };
+  });
+
+  const totalDifferenceUSD = roundCents(totalDeclaredUSD - totalExpectedUSD);
+  const totalDifferenceBs = roundCents(totalDeclaredBs - totalExpectedBs);
+  const impliedRate =
+    Math.abs(totalExpectedUSD) > 0.01
+      ? roundCents(Math.abs(totalExpectedBs / totalExpectedUSD))
+      : 0;
+
+  let cuadreEstado: 'perfecto' | 'sobrante' | 'faltante' = 'perfecto';
+  if (totalDifferenceUSD > 0.009) {
+    cuadreEstado = 'sobrante';
+  } else if (totalDifferenceUSD < -0.009) {
+    cuadreEstado = 'faltante';
+  }
+
+  return {
+    lines,
+    impliedRate,
+    totalExpectedUSD,
+    totalExpectedBs,
+    totalDeclaredUSD,
+    totalDeclaredBs,
+    totalDifferenceUSD,
+    totalDifferenceBs,
+    cuadreEstado,
+  };
 }
 
 /**

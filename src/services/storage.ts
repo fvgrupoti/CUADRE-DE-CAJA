@@ -12,6 +12,10 @@ import {
   AdminUser,
   AuthUser,
   PaymentBreakdown,
+  OdooConfig,
+  OdooConfigUpdate,
+  OdooSessionRecord,
+  OdooPaymentLine,
 } from '../types';
 import { getTodayDateString } from '../utils/financial';
 
@@ -227,5 +231,63 @@ export const StorageService = {
     return apiFetch<AdminUser[]>(`/administrators/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+  },
+
+  // --- ODOO POS INTEGRATION ---
+  async getOdooConfig(): Promise<OdooConfig> {
+    return apiFetch<OdooConfig>('/odoo/config');
+  },
+
+  async saveOdooConfig(config: OdooConfigUpdate): Promise<OdooConfig> {
+    return apiFetch<OdooConfig>('/odoo/config', {
+      method: 'POST',
+      body: JSON.stringify(config),
+    });
+  },
+
+  async testOdooConnection(override?: OdooConfigUpdate): Promise<{
+    ok: boolean;
+    uid: number;
+    serverVersion: string;
+    detectedBsFields: string[];
+  }> {
+    return apiFetch('/odoo/test', {
+      method: 'POST',
+      body: JSON.stringify(override || {}),
+    });
+  },
+
+  async getOdooSessions(): Promise<OdooSessionRecord[]> {
+    return apiFetch<OdooSessionRecord[]>('/odoo/sessions');
+  },
+
+  async syncOdooSessions(params?: {
+    sessionName?: string;
+    startDate?: string;
+    endDate?: string;
+    limit?: number;
+  }): Promise<{ syncedCount: number; sessions: OdooSessionRecord[] }> {
+    return apiFetch('/odoo/sync', {
+      method: 'POST',
+      body: JSON.stringify(params || {}),
+    });
+  },
+
+  async reconcileOdooSession(
+    id: string,
+    payload: {
+      lines: Array<Pick<OdooPaymentLine, 'paymentMethodId' | 'paymentMethodName' | 'declaredUSD' | 'declaredBs' | 'notes'>>;
+      adminNotes?: string;
+      markReconciled?: boolean;
+    }
+  ): Promise<OdooSessionRecord> {
+    return apiFetch<OdooSessionRecord>(`/odoo/sessions/${encodeURIComponent(id)}/reconcile`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteOdooSession(id: string): Promise<void> {
+    await apiFetch(`/odoo/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 };

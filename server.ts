@@ -12,8 +12,20 @@ import type {
   PaymentBreakdown,
   ClosureAuditEntry,
   UserRole,
+  OdooSessionRecord,
+  OdooConfig,
 } from './src/types';
-import { calculateClosureMatrix, getTodayDateString } from './src/utils/financial';
+import {
+  calculateClosureMatrix,
+  calculateOdooReconciliation,
+  getTodayDateString,
+} from './src/utils/financial';
+import {
+  StoredOdooConfig,
+  FetchedOdooSessionPayload,
+  testOdooConnection,
+  fetchOdooPosSessions,
+} from './src/server/odooClient';
 import {
   INITIAL_NETWORKS,
   INITIAL_STORES,
@@ -187,6 +199,48 @@ interface DB {
   closures: ClosureRecord[];
   settings: StoredSettings;
   administrators: StoredAdminUser[];
+  odooConfig: StoredOdooConfig;
+  odooSessions: OdooSessionRecord[];
+}
+
+function buildDefaultOdooConfig(): StoredOdooConfig {
+  return {
+    enabled: false,
+    url: 'https://erp.pruebas.fvgrupoempresarial.com',
+    database: '',
+    username: '',
+    apiKey: '',
+    bsAmountField: 'amount_bs',
+    companyIds: [2],
+    webhookSecret: crypto.randomBytes(24).toString('hex'),
+  };
+}
+
+function buildDemoOdooSession(): OdooSessionRecord {
+  const demoLines = [
+    { paymentMethodId: 101, paymentMethodName: 'DIVISAS 04', paymentCount: 4, expectedUSD: -0.01, expectedBs: -5.70 },
+    { paymentMethodId: 102, paymentMethodName: 'EFECTIVO 04', paymentCount: 3, expectedUSD: 0.00, expectedBs: 0.58 },
+    { paymentMethodId: 103, paymentMethodName: 'PAGO MOVIL', paymentCount: 8, expectedUSD: 21.26, expectedBs: 20180.48 },
+    { paymentMethodId: 104, paymentMethodName: 'PAGO MOVIL (SITEF)', paymentCount: 22, expectedUSD: 253.63, expectedBs: 240745.71 },
+    { paymentMethodId: 105, paymentMethodName: 'CASHEA', paymentCount: 4, expectedUSD: 66.25, expectedBs: 62885.76 },
+    { paymentMethodId: 106, paymentMethodName: 'CREDITO', paymentCount: 6, expectedUSD: 156.54, expectedBs: 148590.90 },
+  ];
+  const calc = calculateOdooReconciliation(demoLines);
+  return {
+    id: 'odoo-9096',
+    odooSessionId: 9096,
+    sessionName: 'POS/09096',
+    companyId: 2,
+    companyName: 'FV FARMACIA, C.A.',
+    posConfigName: 'Caja 04',
+    cashierName: 'Sesión POS/09096',
+    date: getTodayDateString(),
+    odooState: 'closed',
+    ...calc,
+    reconciliationStatus: 'pendiente',
+    source: 'demo',
+    syncedAt: new Date().toISOString(),
+  };
 }
 
 function buildSeedDB(): DB {
@@ -200,6 +254,8 @@ function buildSeedDB(): DB {
       ...rest,
       pinHash: hashPin(pin || 'admin123'),
     })),
+    odooConfig: buildDefaultOdooConfig(),
+    odooSessions: [buildDemoOdooSession()],
   };
 }
 
@@ -241,6 +297,12 @@ function loadDB(): DB {
               : 62.5,
         },
         administrators: admins.length > 0 ? admins : buildSeedDB().administrators,
+        odooConfig: parsed.odooConfig
+          ? { ...buildDefaultOdooConfig(), ...parsed.odooConfig }
+          : buildDefaultOdooConfig(),
+        odooSessions: Array.isArray(parsed.odooSessions)
+          ? parsed.odooSessions
+          : [buildDemoOdooSession()],
       };
       dbCache = db;
       if (migrated) {
@@ -1073,6 +1135,327 @@ app.delete('/api/administrators/:id', requireRole(['master']), async (req: Authe
       return res.status(400).json({ error: result.error });
     }
     res.json(result.users);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- ODOO POS INTEGRATION & LINE-BY-LINE RECONCILIATION ---
+
+function sanitizeOdooConfig(cfg: StoredOdooConfig): OdooConfig {
+  return {
+    enabled: cfg.enabled,
+    url: cfg.url,
+    database: cfg.database,
+    username: cfg.username,
+    bsAmountField: cfg.bsAmountField,
+    companyIds: cfg.companyIds,
+    hasApiKey: Boolean(cfg.apiKey),
+    hasWebhookSecret: Boolean(cfg.webhookSecret),
+    lastSyncAt: cfg.lastSyncAt,
+  };
+}
+
+function upsertOdooSessionIntoDB(
+  db: DB,
+  incoming: FetchedOdooSessionPayload,
+  source: 'api' | 'webhook'
+): OdooSessionRecord {
+  const id = `odoo-${incoming.odooSessionId}`;
+  const existingIdx = db.odooSessions.findIndex(
+    (s) => s.id === id || s.odooSessionId === incoming.odooSessionId
+  );
+  const existing = existingIdx >= 0 ? db.odooSessions[existingIdx] : null;
+
+  // Preserve already-entered declared amounts per payment method if re-syncing
+  const mergedRawLines = incoming.lines.map((line) => {
+    const prevLine = existing?.lines.find(
+      (l) =>
+        (line.paymentMethodId > 0 && l.paymentMethodId === line.paymentMethodId) ||
+        l.paymentMethodName.toLowerCase() === line.paymentMethodName.toLowerCase()
+    );
+    return {
+      ...line,
+      declaredUSD: prevLine?.declaredUSD ?? 0,
+      declaredBs: prevLine?.declaredBs ?? 0,
+      notes: prevLine?.notes,
+    };
+  });
+
+  const calc = calculateOdooReconciliation(mergedRawLines);
+
+  const record: OdooSessionRecord = {
+    id,
+    odooSessionId: incoming.odooSessionId,
+    sessionName: incoming.sessionName,
+    companyId: incoming.companyId,
+    companyName: incoming.companyName,
+    posConfigName: incoming.posConfigName,
+    cashierName: incoming.cashierName,
+    date: incoming.date,
+    startAt: incoming.startAt,
+    stopAt: incoming.stopAt,
+    odooState: incoming.odooState,
+    ...calc,
+    reconciliationStatus: existing?.reconciliationStatus || 'pendiente',
+    source,
+    syncedAt: new Date().toISOString(),
+    reconciledAt: existing?.reconciledAt,
+    reconciledBy: existing?.reconciledBy,
+    adminNotes: existing?.adminNotes,
+  };
+
+  if (existingIdx >= 0) {
+    db.odooSessions[existingIdx] = record;
+  } else {
+    db.odooSessions.unshift(record);
+  }
+  return record;
+}
+
+app.get('/api/odoo/config', requireRole(['admin', 'master']), (_req, res) => {
+  const db = loadDB();
+  res.json(sanitizeOdooConfig(db.odooConfig));
+});
+
+app.post('/api/odoo/config', requireRole(['master']), async (req, res, next) => {
+  try {
+    const { enabled, url, database, username, apiKey, bsAmountField, companyIds, webhookSecret } =
+      req.body || {};
+
+    if (url !== undefined && (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim()))) {
+      return res.status(400).json({ error: 'La URL de Odoo debe iniciar con http:// o https://' });
+    }
+
+    const updated = await mutateDB((db) => {
+      db.odooConfig = {
+        ...db.odooConfig,
+        enabled: typeof enabled === 'boolean' ? enabled : db.odooConfig.enabled,
+        url: typeof url === 'string' ? url.trim().replace(/\/+$/, '') : db.odooConfig.url,
+        database: typeof database === 'string' ? database.trim() : db.odooConfig.database,
+        username: typeof username === 'string' ? username.trim() : db.odooConfig.username,
+        bsAmountField:
+          typeof bsAmountField === 'string' ? bsAmountField.trim() : db.odooConfig.bsAmountField,
+        companyIds: Array.isArray(companyIds)
+          ? companyIds.map((c) => Number(c)).filter((n) => Number.isInteger(n) && n > 0)
+          : db.odooConfig.companyIds,
+        apiKey:
+          typeof apiKey === 'string' && apiKey.trim().length > 0
+            ? apiKey.trim()
+            : db.odooConfig.apiKey,
+        webhookSecret:
+          typeof webhookSecret === 'string' && webhookSecret.trim().length >= 8
+            ? webhookSecret.trim()
+            : db.odooConfig.webhookSecret,
+      };
+      return sanitizeOdooConfig(db.odooConfig);
+    });
+
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/odoo/test', requireRole(['admin', 'master']), async (req, res) => {
+  try {
+    const db = loadDB();
+    const override = req.body || {};
+    const testCfg: StoredOdooConfig = {
+      ...db.odooConfig,
+      url: typeof override.url === 'string' && override.url.trim() ? override.url.trim() : db.odooConfig.url,
+      database:
+        typeof override.database === 'string' && override.database.trim()
+          ? override.database.trim()
+          : db.odooConfig.database,
+      username:
+        typeof override.username === 'string' && override.username.trim()
+          ? override.username.trim()
+          : db.odooConfig.username,
+      apiKey:
+        typeof override.apiKey === 'string' && override.apiKey.trim()
+          ? override.apiKey.trim()
+          : db.odooConfig.apiKey,
+    };
+    const result = await testOdooConnection(testCfg);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'No se pudo conectar con Odoo.',
+    });
+  }
+});
+
+app.get('/api/odoo/sessions', requireRole(['admin', 'master']), (_req, res) => {
+  const db = loadDB();
+  res.json(db.odooSessions);
+});
+
+app.post('/api/odoo/sync', requireRole(['admin', 'master']), async (req, res) => {
+  try {
+    const { sessionId, sessionName, startDate, endDate, limit } = req.body || {};
+    const db = loadDB();
+    const fetched = await fetchOdooPosSessions(db.odooConfig, {
+      sessionId: sessionId ? Number(sessionId) : undefined,
+      sessionName: typeof sessionName === 'string' ? sessionName : undefined,
+      startDate: typeof startDate === 'string' ? startDate : undefined,
+      endDate: typeof endDate === 'string' ? endDate : undefined,
+      limit: limit ? Math.min(Number(limit), 50) : 20,
+    });
+
+    const sessions = await mutateDB((curr) => {
+      for (const item of fetched) {
+        upsertOdooSessionIntoDB(curr, item, 'api');
+      }
+      curr.odooConfig.lastSyncAt = new Date().toISOString();
+      return curr.odooSessions;
+    });
+
+    res.json({ syncedCount: fetched.length, sessions });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Error al sincronizar sesiones desde Odoo.',
+    });
+  }
+});
+
+// Automatic Webhook endpoint triggered by Odoo Automated Action on pos.session close
+app.post('/api/integrations/odoo/webhook', async (req, res) => {
+  try {
+    const db = loadDB();
+    const expectedSecret = db.odooConfig.webhookSecret;
+    const providedSecret = String(req.headers['x-odoo-webhook-secret'] || '');
+
+    if (!expectedSecret || !providedSecret) {
+      return res.status(401).json({ error: 'Header X-Odoo-Webhook-Secret requerido.' });
+    }
+    const expBuf = Buffer.from(expectedSecret);
+    const provBuf = Buffer.from(providedSecret);
+    if (expBuf.length !== provBuf.length || !crypto.timingSafeEqual(expBuf, provBuf)) {
+      return res.status(403).json({ error: 'Webhook secret inválido.' });
+    }
+
+    const body = req.body || {};
+    const incomingSessionId = Number(body.session_id || body.id);
+
+    // Mode 1: Odoo sent full payment lines directly in the webhook payload
+    if (Array.isArray(body.payments) && incomingSessionId > 0) {
+      const payload: FetchedOdooSessionPayload = {
+        odooSessionId: incomingSessionId,
+        sessionName: String(body.session_name || body.name || `POS/${incomingSessionId}`),
+        companyId: body.company_id ? Number(body.company_id) : undefined,
+        companyName: String(body.company_name || 'FV GRUPO'),
+        posConfigName: String(body.pos_config_name || body.config_name || 'Caja POS'),
+        cashierName: String(body.cashier_name || body.user_name || 'Cajero POS'),
+        date: isValidDateString(body.date) ? body.date : getTodayDateString(),
+        startAt: typeof body.start_at === 'string' ? body.start_at : undefined,
+        stopAt: typeof body.stop_at === 'string' ? body.stop_at : undefined,
+        odooState: String(body.state || 'closed'),
+        lines: body.payments.map((p: any, idx: number) => ({
+          paymentMethodId: Number(p.payment_method_id || idx + 1),
+          paymentMethodName: String(p.payment_method_name || p.name || `Método ${idx + 1}`),
+          paymentCount: Number(p.payment_count || p.count || 0),
+          expectedUSD: Number(p.amount_usd ?? p.amount ?? 0),
+          expectedBs: Number(p.amount_bs ?? p.monto_bs ?? 0),
+        })),
+      };
+
+      const saved = await mutateDB((curr) => upsertOdooSessionIntoDB(curr, payload, 'webhook'));
+      return res.status(200).json({ success: true, session: saved });
+    }
+
+    // Mode 2: Lightweight webhook { "session_id": 9096 } -> pull full details via JSON-RPC
+    if (incomingSessionId > 0) {
+      const fetched = await fetchOdooPosSessions(db.odooConfig, {
+        sessionId: incomingSessionId,
+        limit: 1,
+      });
+      if (fetched.length === 0) {
+        return res.status(404).json({ error: `Sesión Odoo ${incomingSessionId} no encontrada.` });
+      }
+      const saved = await mutateDB((curr) => upsertOdooSessionIntoDB(curr, fetched[0], 'webhook'));
+      return res.status(200).json({ success: true, session: saved });
+    }
+
+    return res.status(400).json({
+      error: 'Payload inválido: envíe { "session_id": <id> } o incluya el arreglo "payments".',
+    });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Error procesando webhook de Odoo.',
+    });
+  }
+});
+
+// Save per-method declared amounts and optionally mark session as reconciled
+app.put('/api/odoo/sessions/:id/reconcile', requireRole(['admin', 'master']), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { id } = req.params;
+    const { lines: incomingLines, adminNotes, markReconciled } = req.body || {};
+
+    if (!Array.isArray(incomingLines)) {
+      return res.status(400).json({ error: 'Debe enviar el listado de líneas de pago a conciliar.' });
+    }
+
+    const updated = await mutateDB((db) => {
+      const idx = db.odooSessions.findIndex((s) => s.id === id);
+      if (idx < 0) return null;
+      const existing = db.odooSessions[idx];
+
+      // Only allow updating declaredUSD / declaredBs / notes — expected amounts remain immutable from Odoo
+      const updatedRawLines = existing.lines.map((orig) => {
+        const match = incomingLines.find(
+          (l: any) =>
+            l.paymentMethodId === orig.paymentMethodId &&
+            l.paymentMethodName === orig.paymentMethodName
+        );
+        const declaredUSD = match ? Number(match.declaredUSD ?? orig.declaredUSD) : orig.declaredUSD;
+        const declaredBs = match ? Number(match.declaredBs ?? orig.declaredBs) : orig.declaredBs;
+        return {
+          paymentMethodId: orig.paymentMethodId,
+          paymentMethodName: orig.paymentMethodName,
+          paymentCount: orig.paymentCount,
+          expectedUSD: orig.expectedUSD,
+          expectedBs: orig.expectedBs,
+          declaredUSD: Number.isFinite(declaredUSD) ? declaredUSD : 0,
+          declaredBs: Number.isFinite(declaredBs) ? declaredBs : 0,
+          notes: match && typeof match.notes === 'string' ? match.notes.trim() : orig.notes,
+        };
+      });
+
+      const calc = calculateOdooReconciliation(updatedRawLines);
+      const nextStatus = markReconciled ? 'conciliado' : existing.reconciliationStatus;
+
+      const updatedRecord: OdooSessionRecord = {
+        ...existing,
+        ...calc,
+        adminNotes: typeof adminNotes === 'string' ? adminNotes.trim() : existing.adminNotes,
+        reconciliationStatus: nextStatus,
+        reconciledAt: markReconciled ? new Date().toISOString() : existing.reconciledAt,
+        reconciledBy: markReconciled
+          ? req.authUser?.fullName || 'Administrador'
+          : existing.reconciledBy,
+      };
+      db.odooSessions[idx] = updatedRecord;
+      return updatedRecord;
+    });
+
+    if (!updated) {
+      return res.status(404).json({ error: 'Sesión Odoo no encontrada.' });
+    }
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/odoo/sessions/:id', requireRole(['admin', 'master']), async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    await mutateDB((db) => {
+      db.odooSessions = db.odooSessions.filter((s) => s.id !== id);
+    });
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
