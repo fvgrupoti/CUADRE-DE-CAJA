@@ -4,7 +4,7 @@
  */
 
 import React, { useRef } from 'react';
-import { Store, Network } from '../types';
+import { Store, Network, AuditedDayRecord } from '../types';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -13,6 +13,10 @@ import {
   Building2,
   Filter,
   Check,
+  Lock,
+  ShieldCheck,
+  FileSpreadsheet,
+  Download,
 } from 'lucide-react';
 
 export const MONTH_NAMES = [
@@ -37,10 +41,12 @@ interface ClosureArchiveNavigatorProps {
   selectedStoreId: string; // 'all' or store ID
   networks: Network[];
   stores: Store[];
+  auditedDays?: AuditedDayRecord[];
   onYearChange: (year: number) => void;
   onMonthChange: (monthIndex: number) => void;
   onDayChange: (day: number | null) => void;
   onStoreChange: (storeId: string) => void;
+  onOpenDayAuditModal?: (date: string) => void;
   onResetFilters?: () => void;
 }
 
@@ -51,10 +57,12 @@ export const ClosureArchiveNavigator: React.FC<ClosureArchiveNavigatorProps> = (
   selectedStoreId,
   networks,
   stores,
+  auditedDays = [],
   onYearChange,
   onMonthChange,
   onDayChange,
   onStoreChange,
+  onOpenDayAuditModal,
   onResetFilters,
 }) => {
   const daysContainerRef = useRef<HTMLDivElement>(null);
@@ -198,18 +206,30 @@ export const ClosureArchiveNavigator: React.FC<ClosureArchiveNavigatorProps> = (
             // Get day of week abbreviation for context
             const dayDate = new Date(selectedYear, selectedMonth, dayNum);
             const dayName = dayDate.toLocaleDateString('es-VE', { weekday: 'short' });
+            const dateStr = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+            const isAuditedDay = auditedDays.some((d) => d.date === dateStr && d.isAudited);
 
             return (
               <button
                 key={dayNum}
                 type="button"
                 onClick={() => onDayChange(isSelected ? null : dayNum)}
-                className={`flex flex-col items-center justify-center min-w-[54px] py-2 px-2.5 rounded-2xl transition-all shrink-0 border ${
+                className={`flex flex-col items-center justify-center min-w-[56px] py-2 px-2 rounded-2xl transition-all shrink-0 border relative ${
                   isSelected
                     ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-600/30 font-black scale-105'
+                    : isAuditedDay
+                    ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/50 hover:bg-emerald-900/80 font-bold'
                     : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:border-slate-700 hover:bg-slate-900'
                 }`}
               >
+                {isAuditedDay && (
+                  <span
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center text-[9px] font-black shadow"
+                    title="Jornada Auditada y Cerrada"
+                  >
+                    ✓
+                  </span>
+                )}
                 <span className="text-[9px] uppercase tracking-wider font-semibold opacity-75">
                   {dayName}
                 </span>
@@ -218,6 +238,72 @@ export const ClosureArchiveNavigator: React.FC<ClosureArchiveNavigatorProps> = (
             );
           })}
         </div>
+
+        {/* Selected Day Audit Verification Callout */}
+        {selectedDay !== null && onOpenDayAuditModal && (() => {
+          const dateStr = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(selectedDay).padStart(2, '0')}`;
+          const dayAudit = auditedDays.find((d) => d.date === dateStr && d.isAudited);
+
+          return (
+            <div className={`mt-2 p-3.5 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-3 ${
+              dayAudit
+                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                : 'bg-gradient-to-r from-purple-950/70 via-indigo-950/60 to-slate-950 border-purple-500/30 text-purple-200'
+            }`}>
+              <div className="flex items-center gap-3">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                  dayAudit
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                    : 'bg-purple-500/20 text-purple-300 border-purple-400/40'
+                }`}>
+                  {dayAudit ? <ShieldCheck className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-black text-xs text-white">
+                      Jornada del {dateStr}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
+                      dayAudit
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                    }`}>
+                      {dayAudit ? 'Jornada Auditada y Cerrada' : 'Pendiente Verificación Final'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    {dayAudit
+                      ? `Auditado por: ${dayAudit.auditedBy} • Respaldo Excel .xlsx disponible`
+                      : 'Verifica y consolida los cierres del día con generación de respaldo Excel.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="btn-verificar-cerrar-jornada"
+                onClick={() => onOpenDayAuditModal(dateStr)}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 shrink-0 shadow-lg ${
+                  dayAudit
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30'
+                    : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-purple-600/30'
+                }`}
+              >
+                {dayAudit ? (
+                  <>
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Ver Respaldo / Descargar Excel</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>🔒 VERIFICAR Y CERRAR JORNADA</span>
+                  </>
+                )}
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 3. FILTRADO AUTOMÁTICO POR TIENDAS EN BOTONERA */}
