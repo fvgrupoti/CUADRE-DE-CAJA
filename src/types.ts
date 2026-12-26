@@ -27,12 +27,25 @@ export interface Store {
   createdAt: string;
 }
 
+export interface POSBatch {
+  id: string;
+  bankName: string;         // E.g. "Banesco", "Banco de Venezuela", "BBVA Provincial", "BNC", "Mercantil", "Bancamiga"
+  lotNumber: string;        // Número de lote de cierre del punto de venta
+  debitoBs: number;         // Monto en Débito (Bs.)
+  creditoBs: number;        // Monto en Crédito (Bs.)
+  totalBs: number;          // debitoBs + creditoBs
+  notes?: string;           // Nota opcional / terminal
+  reconciled?: boolean;     // Estado de conciliación con extracto bancario
+}
+
 export interface PaymentBreakdown {
   // SECCIÓN BOLÍVARES (BS)
   ventaPosBs: number;       // 1. VENTA DEL DÍA (Sistema POS)
   efectivoBs: number;       // 2. EFECTIVO Bs
-  puntoBs: number;          // 3. PUNTO DE VENTA Bs
+  puntoBs: number;          // 3. PUNTO DE VENTA Bs (Total de lotes)
   pagoMovilBs: number;      // 4. PAGO MOVIL Bs
+  cuponBs?: number;         // 5. CUPÓN / VALE Bs (Aparte e independiente)
+  posBatches?: POSBatch[];  // Desglose detallado de lotes por punto/banco
 
   // SECCIÓN DIVISAS ($)
   casheaUSD: number;        // 5. CASHEA $
@@ -101,6 +114,7 @@ export interface ClosureRecord {
   shift: ShiftType;
   exchangeRate: number;      // Tasa Cambiaria del día en Bs/$
   breakdown: PaymentBreakdown;
+  posBatches?: POSBatch[];   // Desglose de puntos de venta vinculado al cierre
   matrix: CalculatedMatrix;
   notes?: string;
   status: ClosureStatus;
@@ -131,4 +145,22 @@ export interface ReportFilter {
 export interface AppSettings {
   adminPin?: string;
   defaultExchangeRate: number;
+}
+
+export interface AuditedDayRecord {
+  date: string; // YYYY-MM-DD
+  isAudited: boolean;
+  auditedAt: string; // ISO string
+  auditedBy: string;
+  auditorId?: string;
+  auditorRole?: 'master' | 'admin';
+  totalClosures: number;
+  totalVentaPOSBs: number;
+  totalRecaudadoBs: number;
+  totalRecaudadoUSD: number;
+  totalDiferenciaUSD: number;
+  notes?: string;
+  reopenedAt?: string;
+  reopenedBy?: string;
+  reopenReason?: string;
 }
